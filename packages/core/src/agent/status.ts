@@ -1,10 +1,9 @@
 import { type PackageManager, runCommand } from '../vite/routes/update.ts';
 import { commandVersion, findOnPath, resolveAgentPackage } from './detect.ts';
 import type { AgentProvider } from './provider.ts';
-import type { AgentProviderId, AgentProviderStatus, AgentStatus } from './types.ts';
-
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { AgentProviderId, AgentProviderStatus, AgentStatus } from './types.ts';
 
 async function hasGeminiKey(cwd: string): Promise<boolean> {
   try { return Boolean((await fs.readFile(path.join(cwd, 'node_modules', '.open-slide', 'gemini-api-key'), 'utf8')).trim()); } catch { return false; }
