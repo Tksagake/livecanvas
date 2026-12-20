@@ -3,6 +3,13 @@ import { commandVersion, findOnPath, resolveAgentPackage } from './detect.ts';
 import type { AgentProvider } from './provider.ts';
 import type { AgentProviderId, AgentProviderStatus, AgentStatus } from './types.ts';
 
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+async function hasGeminiKey(cwd: string): Promise<boolean> {
+  try { return Boolean((await fs.readFile(path.join(cwd, 'node_modules', '.open-slide', 'gemini-api-key'), 'utf8')).trim()); } catch { return false; }
+}
+
 const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
 async function providerStatus(
@@ -10,7 +17,7 @@ async function providerStatus(
   provider: AgentProvider,
 ): Promise<AgentProviderStatus> {
   const sdk = resolveAgentPackage(userCwd, provider.sdkPackage);
-  const cliPath = findOnPath(provider.cliCommand);
+  const cliPath = provider.cliCommand ? findOnPath(provider.cliCommand) : null;
   const [cliVersion, models] = await Promise.all([
     cliPath ? commandVersion(cliPath) : null,
     provider.models(),
@@ -23,7 +30,7 @@ async function providerStatus(
     cliCommand: provider.cliCommand,
     cliFound: cliPath !== null,
     cliVersion,
-    ready: sdk !== null,
+    ready: sdk !== null && (provider.id !== 'gemini' || Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)),
     models,
   };
 }
