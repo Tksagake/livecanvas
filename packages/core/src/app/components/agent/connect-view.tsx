@@ -167,7 +167,7 @@ function ProviderCard({
       {provider.id === 'gemini' ? (
         <div className="mt-2.5 flex flex-col gap-2">
           <p className="text-[11px] leading-relaxed text-muted-foreground">Use your Google AI Studio API key. It is stored locally on this computer and used only by the local server.</p>
-          <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="AIza…" aria-label="Gemini API key" className="h-8 w-full rounded-[5px] border border-border bg-background px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
+          <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="AIza… or AQ.…" aria-label="Gemini API key" className="h-8 w-full rounded-[5px] border border-border bg-background px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
           <Button size="sm" disabled={savingKey || !apiKey.trim()} onClick={async () => {
             setSavingKey(true);
             try {
