@@ -16,6 +16,7 @@ import { ProviderLogo } from './provider-logo';
 const CLI_INSTALL: Record<AgentProviderId, string> = {
   claude: 'npm install -g @anthropic-ai/claude-code',
   codex: 'npm install -g @openai/codex',
+  gemini: 'pnpm add -D @google/genai',
 };
 
 function needsCli(p: AgentProviderStatus): boolean {
