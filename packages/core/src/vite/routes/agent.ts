@@ -37,6 +37,7 @@ import { createAgentBroadcast } from './agent-events.ts';
 import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts';
 import { detectPackageManager } from './update.ts';
 
+// POST   /__agent/gemini-key                  { apiKey } → { ok }
 // GET    /__agent/status                      → AgentStatus
 // POST   /__agent/install                     { provider } → { ok }
 // GET    /__agent/sessions                    → { sessions: AgentSessionSummary[], rev }
@@ -240,6 +241,19 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
       if (!enabled) return json(res, 404, { error: 'agent panel disabled' });
       if (method !== 'GET') assertOpen();
 
+      if (method === 'POST' && url.pathname === '/gemini-key') {
+        const guard = validateMutationRequest(req, { requireJsonBody: true });
+        if (!guard.ok) return json(res, guard.status, { error: guard.error });
+        const body = (await readBody(req, AGENT_BODY_LIMIT)) as { apiKey?: unknown };
+        assertOpen();
+        if (typeof body.apiKey !== 'string' || !/^AIza[\\w-]{20,}$/.test(body.apiKey.trim())) {
+          return json(res, 400, { error: 'Enter a valid Google AI Studio API key.' });
+        }
+        const directory = path.join(ctx.userCwd, 'node_modules', '.open-slide');
+        await fs.mkdir(directory, { recursive: true });
+        await fs.writeFile(path.join(directory, 'gemini-api-key'), body.apiKey.trim(), { encoding: 'utf8', mode: 0o600 });
+        return json(res, 200, { ok: true });
+      }
       if (method === 'POST' && url.pathname === '/install') {
         const guard = validateMutationRequest(req, { requireJsonBody: true });
         if (!guard.ok) return json(res, guard.status, { error: guard.error });
