@@ -61,7 +61,7 @@ async function availableModels(cwd?: string): Promise<AgentModelOption[]> {
         if (!model.id) return false;
         const free = model.id.endsWith(':free')
           || (Number(model.pricing?.prompt) === 0 && Number(model.pricing?.completion) === 0);
-        return free && (!model.supported_parameters || model.supported_parameters.includes('tools'));
+        return free && model.supported_parameters?.includes('tools') === true;
       })
       .map((model) => ({
         id: model.id!,
