@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { importAgentPackage } from '../detect.ts';
 import {
   type AgentProvider,
   clipDetail,
@@ -108,15 +108,8 @@ export function createGeminiProvider(): AgentProvider {
     async run(opts) {
       const apiKey = await readApiKey(opts.cwd);
       if (!apiKey) throw new Error('Gemini API key is missing. Add it in the Gemini connection card.');
-      const resolved = path.join(opts.cwd, 'node_modules', SDK);
-      let sdk: { GoogleGenAI: new (config: { apiKey: string }) => GeminiClient };
-      try {
-        const entry = path.join(resolved, 'dist', 'index.mjs');
-        sdk = (await import(pathToFileURL(entry).href)) as typeof sdk;
-      } catch {
-        const mod = await import(SDK) as typeof sdk;
-        sdk = mod;
-      }
+      const sdk = await importAgentPackage<{ GoogleGenAI: new (config: { apiKey: string }) => GeminiClient }>(opts.cwd, SDK);
+      if (!sdk || typeof sdk.GoogleGenAI !== 'function') throw new Error('Gemini SDK is not installed. Run pnpm install in the demo workspace.');
       const ai = new sdk.GoogleGenAI({ apiKey });
       const model = opts.model || MODELS[0].id;
       const contents: Array<Record<string, unknown>> = [
