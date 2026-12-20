@@ -153,7 +153,7 @@ function ProviderCard({
             <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
             {t.agent.connecting}
           </span>
-        ) : missing || (provider.id === 'gemini' && provider.sdkVersion !== null) ? null : (
+        ) : missing || (provider.id === 'gemini' && provider.sdkVersion !== null && provider.ready) ? null : (
           <Button
             size="sm"
             variant={error ? 'outline' : 'default'}
