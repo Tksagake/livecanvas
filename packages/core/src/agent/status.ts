@@ -1,5 +1,5 @@
 import { type PackageManager, runCommand } from '../vite/routes/update.ts';
-import { commandVersion, findOnPath, resolveAgentPackage } from './detect.ts';
+import { commandVersion, findOnPath, resolveAgentPackage, versionAtLeast } from './detect.ts';
 import type { AgentProvider } from './provider.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +29,7 @@ async function providerStatus(
     cliCommand: provider.cliCommand,
     cliFound: cliPath !== null,
     cliVersion,
-    ready: sdk !== null && (provider.id !== 'gemini' || Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)),
+    ready: sdk !== null && (provider.id !== 'gemini' || (versionAtLeast(sdk.version, '3.0.0') && (Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)))),
     models,
   };
 }
