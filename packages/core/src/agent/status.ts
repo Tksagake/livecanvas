@@ -29,7 +29,8 @@ async function providerStatus(
     cliCommand: provider.cliCommand,
     cliFound: cliPath !== null,
     cliVersion,
-    ready: provider.id === 'openrouter'\n      ? Boolean(process.env.OPENROUTER_API_KEY) || await hasOpenRouterKey(userCwd)\n      : sdk !== null && (provider.id !== 'gemini' || (versionAtLeast(sdk.version, '3.0.0') && (Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)))),
+    ready: provider.id === 'openrouter'
+      ? Boolean(process.env.OPENROUTER_API_KEY) || await hasOpenRouterKey(userCwd)\n      : sdk !== null && (provider.id !== 'gemini' || (versionAtLeast(sdk.version, '3.0.0') && (Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)))),
     models,
   };
 }
