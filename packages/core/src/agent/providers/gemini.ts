@@ -8,21 +8,46 @@ import {
   isInsideRoots,
   type ProviderRunOptions,
 } from '../provider.ts';
-import type { AgentModelOption } from '../types.ts';
+import type { AgentEffort, AgentModelOption } from '../types.ts';
 
 const SDK = '@google/genai';
-const MODELS: AgentModelOption[] = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', efforts: [] },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', efforts: [] },
-  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', efforts: [] },
+const FALLBACK_MODELS: AgentModelOption[] = [
+  { id: 'gemini-helium', label: 'Gemini Helium', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-4-argon', label: 'Gemini 4 Argon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', efforts: ['minimal', 'low', 'medium', 'high'] },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', efforts: ['minimal', 'low', 'medium', 'high'] },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', efforts: ['minimal', 'low', 'medium', 'high'] },
 ];
+const EFFORTS: AgentEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh'];
+
+type GeminiStep = {
+  id: string;
+  type: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+  text?: string;
+  content?: Array<{ type?: string; text?: string }>;
+};
+
+type GeminiInteraction = {
+  id: string;
+  output_text?: string;
+  steps?: GeminiStep[];
+  status?: string;
+};
 
 type GeminiClient = {
+  interactions: {
+    create: (args: Record<string, unknown>) => Promise<GeminiInteraction>;
+  };
   models: {
-    generateContent: (args: Record<string, unknown>) => Promise<{
-      text?: string;
-      functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
-      candidates?: Array<{ content?: { parts?: Array<{ functionCall?: { id?: string; name: string; args?: Record<string, unknown> } }> } }>;
+    list: () => AsyncIterable<{
+      name?: string;
+      displayName?: string;
+      supportedActions?: string[];
     }>;
   };
 };
@@ -36,6 +61,46 @@ async function readApiKey(cwd: string): Promise<string | null> {
   }
 }
 
+async function loadClient(cwd: string): Promise<{ client: GeminiClient; apiKey: string }> {
+  const apiKey = await readApiKey(cwd);
+  if (!apiKey) throw new Error('Gemini API key is missing. Add it in the Gemini connection card.');
+  const sdk = await importAgentPackage<{ GoogleGenAI: new (config: { apiKey: string }) => GeminiClient }>(cwd, SDK);
+  if (!sdk || typeof sdk.GoogleGenAI !== 'function') {
+    throw new Error('Gemini SDK is not installed. Install it from the Gemini connection card.');
+  }
+  return { client: new sdk.GoogleGenAI({ apiKey }), apiKey };
+}
+
+async function availableModels(cwd?: string): Promise<AgentModelOption[]> {
+  if (!cwd) return FALLBACK_MODELS;
+  try {
+    const { client } = await loadClient(cwd);
+    const models: AgentModelOption[] = [];
+    for await (const model of client.models.list()) {
+      const id = model.name?.replace(/^models\//, '');
+      if (!id || !id.startsWith('gemini-')) continue;
+      if (model.supportedActions?.length && !model.supportedActions.includes('generateContent')) continue;
+      if (/(embedding|image|audio|transcrib|tts|robotics|nano-banana|veo|lyria|live|computer-use)/i.test(id)) continue;
+      models.push({
+        id,
+        label: model.displayName || id,
+        efforts: EFFORTS.filter((effort) => effort !== 'xhigh' || /gemini-(helium|4-)/.test(id)),
+      });
+    }
+    if (models.length) {
+      const preferred = new Map(FALLBACK_MODELS.map((model, index) => [model.id, index]));
+      return models.sort((a, b) => {
+        const ai = preferred.get(a.id) ?? 100;
+        const bi = preferred.get(b.id) ?? 100;
+        return ai - bi || a.label.localeCompare(b.label);
+      });
+    }
+  } catch {
+    // Keep the known-current catalogue available if model discovery is unavailable.
+  }
+  return FALLBACK_MODELS;
+}
+
 function safePath(cwd: string, input: unknown): string {
   if (typeof input !== 'string' || !input.trim()) throw new Error('A file path is required.');
   const resolved = path.resolve(cwd, input);
@@ -46,19 +111,22 @@ function safePath(cwd: string, input: unknown): string {
 
 const declarations = [
   {
+    type: 'function',
     name: 'list_files',
     description: 'List files and directories in a project folder. Use "." for the project root.',
-    parameters: { type: 'OBJECT', properties: { directory: { type: 'STRING' } }, required: ['directory'] },
+    parameters: { type: 'object', properties: { directory: { type: 'string' } }, required: ['directory'] },
   },
   {
+    type: 'function',
     name: 'read_file',
     description: 'Read a text file from the project.',
-    parameters: { type: 'OBJECT', properties: { path: { type: 'STRING' } }, required: ['path'] },
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
   },
   {
+    type: 'function',
     name: 'write_file',
     description: 'Create or replace a text file in the project. Only write slide source or project assets needed for the presentation.',
-    parameters: { type: 'OBJECT', properties: { path: { type: 'STRING' }, content: { type: 'STRING' } }, required: ['path', 'content'] },
+    parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
   },
 ];
 
@@ -103,65 +171,63 @@ export function createGeminiProvider(): AgentProvider {
     cliCommand: '',
     askInstruction: 'Use the available project file tools to create and edit the presentation. Do not claim a file was changed unless the write tool succeeded.',
     canRewind: false,
-    async models() {
-      return MODELS;
-    },
+    models: availableModels,
     async run(opts) {
-      const apiKey = await readApiKey(opts.cwd);
-      if (!apiKey) throw new Error('Gemini API key is missing. Add it in the Gemini connection card.');
-      const sdk = await importAgentPackage<{ GoogleGenAI: new (config: { apiKey: string }) => GeminiClient }>(opts.cwd, SDK);
-      if (!sdk || typeof sdk.GoogleGenAI !== 'function') throw new Error('Gemini SDK is not installed. Run pnpm install in the demo workspace.');
-      const ai = new sdk.GoogleGenAI({ apiKey });
-      const model = opts.model || MODELS[0].id;
+      const { client } = await loadClient(opts.cwd);
+      const model = opts.model || 'gemini-helium';
       const sessionId = opts.resume || randomUUID();
-      opts.emit({ type: 'session-id', id: sessionId });
-      const sessionDirectory = path.join(opts.cwd, 'node_modules', '.open-slide', 'gemini-sessions');
-      const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
-      let contents: Array<Record<string, unknown>> = [];
-      if (opts.resume) {
-        try { contents = JSON.parse(await fs.readFile(sessionFile, 'utf8')) as Array<Record<string, unknown>>; } catch { contents = []; }
-      }
-      contents.push({ role: 'user', parts: [{ text: `${opts.systemPromptAppend}\n\n${opts.prompt}` }] });
       const started = Date.now();
-      let counter = 0;
-      let totalText = '';
-      for (let step = 0; step < 12 && !opts.signal.aborted; step++) {
-        const response = await ai.models.generateContent({
+      let interaction: GeminiInteraction | null = null;
+      let input: unknown = `${opts.systemPromptAppend}\n\n${opts.prompt}`;
+      const thinkingLevel = opts.effort && opts.effort !== 'max'
+        ? opts.effort.toUpperCase()
+        : undefined;
+
+      for (let stepIndex = 0; stepIndex < 12 && !opts.signal.aborted; stepIndex++) {
+        const request: Record<string, unknown> = {
           model,
-          contents,
-          config: {
-            systemInstruction: 'You are the presentation authoring agent inside LiveCanvas. Work directly in the project files. The project uses slides/<deck-id>/index.tsx. Inspect relevant skills and examples before writing. Prefer concise, polished, presentation-ready slides. Use list_files and read_file to understand the project, then write_file to create or update the deck. Do not overwrite unrelated files.',
-            tools: [{ functionDeclarations: declarations }],
-          },
-        });
-        const calls = response.functionCalls ?? response.candidates?.flatMap((c) => c.content?.parts?.flatMap((p) => p.functionCall ? [p.functionCall] : []) ?? []) ?? [];
-        if (response.text) {
-          const id = `gemini-text-${Date.now()}-${counter++}`;
-          opts.emit({ type: 'text-start', id });
-          opts.emit({ type: 'text-delta', id, text: response.text });
-          opts.emit({ type: 'text-end', id, text: response.text });
-          totalText += response.text;
+          input,
+          tools: declarations,
+          system_instruction: 'You are the presentation authoring agent inside LiveCanvas. Work directly in the project files. The project uses slides/<deck-id>/index.tsx. Inspect relevant skills and examples before writing. Prefer concise, polished, presentation-ready slides. Use list_files and read_file to understand the project, then write_file to create or update the deck. Do not overwrite unrelated files.',
+        };
+        if (thinkingLevel) request.generation_config = { thinking_level: thinkingLevel };
+        if (interaction) request.previous_interaction_id = interaction.id;
+
+        interaction = await client.interactions.create(request);
+        opts.emit({ type: 'session-id', id: interaction.id });
+
+        const calls = (interaction.steps ?? []).filter((item) => item.type === 'function_call');
+        if (!calls.length) {
+          const output = interaction.output_text
+            || (interaction.steps ?? []).filter((item) => item.type === 'text').map((item) => item.text ?? item.content?.map((part) => part.text ?? '').join('') ?? '').join('');
+          if (output) {
+            const id = `gemini-text-${Date.now()}-${stepIndex}`;
+            opts.emit({ type: 'text-start', id });
+            opts.emit({ type: 'text-delta', id, text: output });
+            opts.emit({ type: 'text-end', id, text: output });
+          }
+          break;
         }
-        if (!calls.length) break;
-        contents.push({ role: 'model', parts: calls.map((call) => ({ functionCall: { name: call.name, args: call.args ?? {}, ...(call.id ? { id: call.id } : {}) } })) });
-        const results = [];
+
+        const results: Array<Record<string, unknown>> = [];
         for (const call of calls) {
-          const id = call.id ?? `gemini-tool-${counter++}`;
-          opts.emit({ type: 'tool-start', id, name: call.name, title: call.name.replaceAll('_', ' '), detail: clipDetail(call.args) });
+          const id = call.id || `gemini-tool-${stepIndex}-${results.length}`;
+          const args = call.arguments ?? {};
+          opts.emit({ type: 'tool-start', id, name: call.name || 'tool', title: (call.name || 'tool').replaceAll('_', ' '), detail: clipDetail(args) });
           try {
-            const result = await runTool(call.name, call.args ?? {}, opts);
-            results.push({ functionResponse: { name: call.name, response: { result }, ...(call.id ? { id: call.id } : {}) } });
+            const result = await runTool(call.name || '', args, opts);
+            results.push({ type: 'function_result', call_id: id, name: call.name, result: [{ type: 'text', text: result }] });
             opts.emit({ type: 'tool-end', id, ok: true });
           } catch (error) {
-            results.push({ functionResponse: { name: call.name, response: { error: error instanceof Error ? error.message : String(error) }, ...(call.id ? { id: call.id } : {}) } });
+            const message = error instanceof Error ? error.message : String(error);
+            results.push({ type: 'function_result', call_id: id, name: call.name, result: [{ type: 'text', text: `Tool error: ${message}` }] });
             opts.emit({ type: 'tool-end', id, ok: false });
           }
         }
-        contents.push({ role: 'user', parts: results });
+        input = results;
       }
+
       if (!opts.signal.aborted) {
-        await fs.mkdir(sessionDirectory, { recursive: true });
-        await fs.writeFile(sessionFile, JSON.stringify(contents), 'utf8');
         opts.emit({ type: 'result', durationMs: Date.now() - started, costUsd: null });
       }
     },
