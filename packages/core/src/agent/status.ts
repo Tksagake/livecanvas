@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentProviderId, AgentProviderStatus, AgentStatus } from './types.ts';
 
-async function hasGeminiKey(cwd: string): Promise<boolean> {
+async function hasOpenRouterKey(cwd: string): Promise<boolean> {\n  try { return Boolean((await fs.readFile(path.join(cwd, 'node_modules', '.open-slide', 'openrouter-api-key'), 'utf8')).trim()); } catch { return false; }\n}\n\nasync function hasGeminiKey(cwd: string): Promise<boolean> {
   try { return Boolean((await fs.readFile(path.join(cwd, 'node_modules', '.open-slide', 'gemini-api-key'), 'utf8')).trim()); } catch { return false; }
 }
 
@@ -15,7 +15,7 @@ async function providerStatus(
   userCwd: string,
   provider: AgentProvider,
 ): Promise<AgentProviderStatus> {
-  const sdk = resolveAgentPackage(userCwd, provider.sdkPackage);
+  const sdk = provider.sdkPackage ? resolveAgentPackage(userCwd, provider.sdkPackage) : null;
   const cliPath = provider.cliCommand ? findOnPath(provider.cliCommand) : null;
   const [cliVersion, models] = await Promise.all([
     cliPath ? commandVersion(cliPath) : null,
@@ -29,7 +29,7 @@ async function providerStatus(
     cliCommand: provider.cliCommand,
     cliFound: cliPath !== null,
     cliVersion,
-    ready: sdk !== null && (provider.id !== 'gemini' || (versionAtLeast(sdk.version, '3.0.0') && (Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)))),
+    ready: provider.id === 'openrouter'\n      ? Boolean(process.env.OPENROUTER_API_KEY) || await hasOpenRouterKey(userCwd)\n      : sdk !== null && (provider.id !== 'gemini' || (versionAtLeast(sdk.version, '3.0.0') && (Boolean(process.env.GEMINI_API_KEY) || await hasGeminiKey(userCwd)))),
     models,
   };
 }
