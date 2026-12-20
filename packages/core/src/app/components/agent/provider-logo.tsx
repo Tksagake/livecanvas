@@ -13,6 +13,10 @@ function ClaudeLogo(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+function GeminiLogo(props: SVGProps<SVGSVGElement>) {
+  return <svg viewBox="0 0 24 24" aria-hidden="true" {...props}><path fill="#4285F4" d="M12 2a10 10 0 1 0 9.8 12h-2.2A7.8 7.8 0 1 1 12 4.2c2.1 0 4 .8 5.4 2.2l-3 3H22V2l-3 3A9.9 9.9 0 0 0 12 2Z"/><path fill="#34A853" d="M21.8 12H12v2.2h7.6A7.8 7.8 0 0 1 12 19.8v2.2c5.5 0 10-4.5 10-10 0-.7-.1-1.4-.2-2Z"/></svg>;
+}
+
 function OpenAILogo(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="100 100 411 411" fill="none" aria-hidden="true" {...props}>
@@ -30,5 +34,5 @@ export function ProviderLogo({
   provider,
   ...props
 }: { provider: AgentProviderId } & SVGProps<SVGSVGElement>) {
-  return provider === 'claude' ? <ClaudeLogo {...props} /> : <OpenAILogo {...props} />;
+  return provider === 'claude' ? <ClaudeLogo {...props} /> : provider === 'gemini' ? <GeminiLogo {...props} /> : <OpenAILogo {...props} />;
 }
