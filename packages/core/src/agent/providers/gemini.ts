@@ -1,5 +1,4 @@
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { importAgentPackage } from '../detect.ts';
 import {
@@ -176,7 +175,10 @@ export function createGeminiProvider(): AgentProvider {
     async run(opts) {
       const { client } = await loadClient(opts.cwd);
       const model = opts.model || 'gemini-helium';
-      let previousInteractionId = opts.resume;
+      // Older Gemini sessions stored a local UUID, not a Google interaction ID.
+      let previousInteractionId = opts.resume && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(opts.resume)
+        ? opts.resume
+        : null;
       const started = Date.now();
       let interaction: GeminiInteraction | null = null;
       let input: unknown = `${opts.systemPromptAppend}\n\n${opts.prompt}`;
@@ -218,11 +220,11 @@ export function createGeminiProvider(): AgentProvider {
           opts.emit({ type: 'tool-start', id, name: call.name || 'tool', title: (call.name || 'tool').replaceAll('_', ' '), detail: clipDetail(args) });
           try {
             const result = await runTool(call.name || '', args, opts);
-            results.push({ type: 'function_result', call_id: id, name: call.name, result: [{ type: 'text', text: result }] });
+            results.push({ type: 'function_result', call_id: id, name: call.name, result });
             opts.emit({ type: 'tool-end', id, ok: true });
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            results.push({ type: 'function_result', call_id: id, name: call.name, result: [{ type: 'text', text: `Tool error: ${message}` }] });
+            results.push({ type: 'function_result', call_id: id, name: call.name, result: `Tool error: ${message}` });
             opts.emit({ type: 'tool-end', id, ok: false });
           }
         }
