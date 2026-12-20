@@ -80,7 +80,7 @@ function parseContext(raw: unknown): AgentTurnContext | undefined {
   return ctx;
 }
 
-const MODEL_RE = /^[\w.:[\]-]{1,80}$/;
+const MODEL_RE = /^[\w./:[\]-]{1,160}$/;
 
 function parseModel(raw: unknown): string | null {
   return typeof raw === 'string' && MODEL_RE.test(raw) ? raw : null;
