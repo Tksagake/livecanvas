@@ -273,6 +273,7 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
         const body = (await readBody(req, AGENT_BODY_LIMIT)) as { provider?: unknown };
         assertOpen();
         if (!isAgentProviderId(body.provider)) return json(res, 400, { error: 'invalid provider' });
+        if (body.provider === 'openrouter') return json(res, 400, { error: 'OpenRouter is built in; add its API key in the connection settings.' });
         const provider = providers[body.provider];
         const pm = await detectPackageManager(ctx.userCwd);
         const pkg = body.provider === 'gemini' ? '@google/genai@latest' : provider.sdkPackage;
