@@ -69,7 +69,7 @@ export function ConnectView() {
               onConnect={async () => {
                 try {
                   await installProvider(provider.id);
-                  toast.success(format(t.agent.toastConnected, { name: provider.name }));
+                  toast.success(provider.id === 'gemini' ? 'Gemini SDK installed. Add your API key below.' : format(t.agent.toastConnected, { name: provider.name }));
                 } catch (err) {
                   toast.error(format(t.agent.toastConnectFailed, { pkg: provider.sdkPackage }), {
                     description: err instanceof Error ? err.message : undefined,
