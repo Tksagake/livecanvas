@@ -262,7 +262,7 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
         if (!isAgentProviderId(body.provider)) return json(res, 400, { error: 'invalid provider' });
         const provider = providers[body.provider];
         const pm = await detectPackageManager(ctx.userCwd);
-        const pkg = provider.sdkPackage;
+        const pkg = body.provider === 'gemini' ? '@google/genai@latest' : provider.sdkPackage;
         let install = installsInFlight.get(pkg);
         if (!install) {
           install = installSdk(pm, pkg, ctx.userCwd).finally(() => installsInFlight.delete(pkg));
