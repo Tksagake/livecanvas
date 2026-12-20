@@ -19,7 +19,7 @@ const CLI_INSTALL: Record<AgentProviderId, string> = {
 };
 
 function needsCli(p: AgentProviderStatus): boolean {
-  return !p.cliFound && !p.ready;
+  return p.id !== 'gemini' && !p.cliFound && !p.ready;
 }
 
 export function ConnectView() {
@@ -116,6 +116,8 @@ function ProviderCard({
 }) {
   const t = useLocale();
   const missing = needsCli(provider);
+  const [apiKey, setApiKey] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
   const cliLabel = provider.cliFound
     ? provider.cliVersion
       ? format(t.agent.cliFound, { version: provider.cliVersion })
@@ -130,7 +132,7 @@ function ProviderCard({
             <ProviderLogo provider={provider.id} className="size-3.5 shrink-0" />
             {provider.name}
           </h3>
-          <p
+          {provider.id !== 'gemini' && <p
             className={cn(
               'mt-0.5 flex items-center gap-1 text-[11px]',
               provider.cliFound ? 'text-muted-foreground' : 'text-amber-600 dark:text-amber-400',
@@ -138,7 +140,7 @@ function ProviderCard({
           >
             <Terminal className="size-3" aria-hidden />
             {cliLabel}
-          </p>
+          </p>}
         </div>
         {provider.ready ? (
           <span className="inline-flex items-center gap-1 rounded-[5px] bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -161,7 +163,26 @@ function ProviderCard({
           </Button>
         )}
       </div>
-      {missing ? (
+      {provider.id === 'gemini' ? (
+        <div className="mt-2.5 flex flex-col gap-2">
+          <p className="text-[11px] leading-relaxed text-muted-foreground">Use your Google AI Studio API key. It is stored locally on this computer and used only by the local server.</p>
+          <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="AIza…" aria-label="Gemini API key" className="h-8 w-full rounded-[5px] border border-border bg-background px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
+          <Button size="sm" disabled={savingKey || !apiKey.trim()} onClick={async () => {
+            setSavingKey(true);
+            try {
+              const response = await fetch('/__agent/gemini-key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apiKey }) });
+              const result = await response.json().catch(() => ({}));
+              if (!response.ok) throw new Error(result.error ?? 'Could not save Gemini API key.');
+              setApiKey('');
+              await refreshStatus();
+              toast.success('Gemini API key saved locally.');
+            } catch (err) { toast.error(err instanceof Error ? err.message : String(err)); }
+            finally { setSavingKey(false); }
+          }}>{savingKey ? 'Saving…' : provider.ready ? 'Replace API key' : 'Save API key'}</Button>
+          {provider.ready && <p className="text-[11px] text-emerald-600 dark:text-emerald-400">Gemini is connected and ready.</p>}
+          {!provider.sdkVersion && <p className="text-[11px] text-muted-foreground">Run pnpm install after pulling this branch to install the Gemini SDK.</p>}
+        </div>
+      ) : missing ? (
         <div className="mt-2.5 flex flex-col gap-1.5">
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             {format(t.agent.cliHint, { name: provider.name })}
