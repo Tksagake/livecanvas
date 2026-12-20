@@ -246,7 +246,7 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
         if (!guard.ok) return json(res, guard.status, { error: guard.error });
         const body = (await readBody(req, AGENT_BODY_LIMIT)) as { apiKey?: unknown };
         assertOpen();
-        if (typeof body.apiKey !== 'string' || !/^AIza[\w-]{20,}$/.test(body.apiKey.trim())) {
+        if (typeof body.apiKey !== 'string' || !/^(?:AIza[\w-]{20,}|AQ\.[A-Za-z0-9_-]{20,})$/.test(body.apiKey.trim())) {
           return json(res, 400, { error: 'Enter a valid Google AI Studio API key.' });
         }
         const directory = path.join(ctx.userCwd, 'node_modules', '.open-slide');
