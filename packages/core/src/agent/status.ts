@@ -19,7 +19,7 @@ async function providerStatus(
   const cliPath = provider.cliCommand ? findOnPath(provider.cliCommand) : null;
   const [cliVersion, models] = await Promise.all([
     cliPath ? commandVersion(cliPath) : null,
-    provider.models(),
+    provider.models(userCwd),
   ]);
   return {
     id: provider.id,
