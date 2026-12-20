@@ -36,16 +36,12 @@ async function readApiKey(cwd: string): Promise<string | null> {
 }
 
 async function request<T>(apiKey: string, endpoint: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API}${endpoint}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-      'HTTP-Referer': 'http://localhost:5173',
-      'X-Title': 'LiveCanvas',
-      ...init?.headers,
-    },
-  });
+  const headers = new Headers(init?.headers);
+  headers.set('Authorization', `Bearer ${apiKey}`);
+  headers.set('Content-Type', 'application/json');
+  headers.set('HTTP-Referer', 'http://localhost:5173');
+  headers.set('X-Title', 'LiveCanvas');
+  const response = await fetch(`${API}${endpoint}`, { ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
     throw new Error(body.error?.message || `OpenRouter request failed (${response.status}).`);
