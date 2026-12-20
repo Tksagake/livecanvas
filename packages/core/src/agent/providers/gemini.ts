@@ -175,7 +175,7 @@ export function createGeminiProvider(): AgentProvider {
     async run(opts) {
       const { client } = await loadClient(opts.cwd);
       const model = opts.model || 'gemini-helium';
-      const sessionId = opts.resume || randomUUID();
+      let previousInteractionId = opts.resume;
       const started = Date.now();
       let interaction: GeminiInteraction | null = null;
       let input: unknown = `${opts.systemPromptAppend}\n\n${opts.prompt}`;
@@ -191,9 +191,10 @@ export function createGeminiProvider(): AgentProvider {
           system_instruction: 'You are the presentation authoring agent inside LiveCanvas. Work directly in the project files. The project uses slides/<deck-id>/index.tsx. Inspect relevant skills and examples before writing. Prefer concise, polished, presentation-ready slides. Use list_files and read_file to understand the project, then write_file to create or update the deck. Do not overwrite unrelated files.',
         };
         if (thinkingLevel) request.generation_config = { thinking_level: thinkingLevel };
-        if (interaction) request.previous_interaction_id = interaction.id;
+        if (previousInteractionId) request.previous_interaction_id = previousInteractionId;
 
         interaction = await client.interactions.create(request);
+        previousInteractionId = interaction.id;
         opts.emit({ type: 'session-id', id: interaction.id });
 
         const calls = (interaction.steps ?? []).filter((item) => item.type === 'function_call');
