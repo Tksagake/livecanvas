@@ -44,11 +44,11 @@ type GeminiClient = {
     create: (args: Record<string, unknown>) => Promise<GeminiInteraction>;
   };
   models: {
-    list: () => AsyncIterable<{
+    list: () => Promise<AsyncIterable<{
       name?: string;
       displayName?: string;
       supportedActions?: string[];
-    }>;
+    }>>;
   };
 };
 
@@ -76,7 +76,8 @@ async function availableModels(cwd?: string): Promise<AgentModelOption[]> {
   try {
     const { client } = await loadClient(cwd);
     const models: AgentModelOption[] = [];
-    for await (const model of client.models.list()) {
+    const pager = await client.models.list();
+    for await (const model of pager) {
       const id = model.name?.replace(/^models\//, '');
       if (!id || !id.startsWith('gemini-')) continue;
       if (model.supportedActions?.length && !model.supportedActions.includes('generateContent')) continue;
