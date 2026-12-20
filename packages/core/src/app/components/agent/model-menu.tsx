@@ -96,7 +96,9 @@ export function ModelMenu({
             <p className="text-[12px] leading-relaxed text-muted-foreground">
               {shown.id === 'gemini'
                 ? 'Add your Google AI Studio API key in the connection settings to use Gemini.'
-                : shown.id === 'openrouter'\n                ? 'Add your OpenRouter API key in the connection settings to use free models.'\n                : shown.cliFound
+                : shown.id === 'openrouter'
+                ? 'Add your OpenRouter API key in the connection settings to use free models.'
+                : shown.cliFound
                 ? format(t.agent.connectInstallHint, {
                     pkg: shown.sdkPackage,
                     pm: status?.packageManager ?? 'npm',
