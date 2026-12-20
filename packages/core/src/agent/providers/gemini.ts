@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { importAgentPackage } from '../detect.ts';
 import {
@@ -112,9 +113,15 @@ export function createGeminiProvider(): AgentProvider {
       if (!sdk || typeof sdk.GoogleGenAI !== 'function') throw new Error('Gemini SDK is not installed. Run pnpm install in the demo workspace.');
       const ai = new sdk.GoogleGenAI({ apiKey });
       const model = opts.model || MODELS[0].id;
-      const contents: Array<Record<string, unknown>> = [
-        { role: 'user', parts: [{ text: `${opts.systemPromptAppend}\n\n${opts.prompt}` }] },
-      ];
+      const sessionId = opts.resume || randomUUID();
+      opts.emit({ type: 'session-id', id: sessionId });
+      const sessionDirectory = path.join(opts.cwd, 'node_modules', '.open-slide', 'gemini-sessions');
+      const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+      let contents: Array<Record<string, unknown>> = [];
+      if (opts.resume) {
+        try { contents = JSON.parse(await fs.readFile(sessionFile, 'utf8')) as Array<Record<string, unknown>>; } catch { contents = []; }
+      }
+      contents.push({ role: 'user', parts: [{ text: `${opts.systemPromptAppend}\n\n${opts.prompt}` }] });
       const started = Date.now();
       let counter = 0;
       let totalText = '';
@@ -152,7 +159,11 @@ export function createGeminiProvider(): AgentProvider {
         }
         contents.push({ role: 'user', parts: results });
       }
-      if (!opts.signal.aborted) opts.emit({ type: 'result', durationMs: Date.now() - started, costUsd: null });
+      if (!opts.signal.aborted) {
+        await fs.mkdir(sessionDirectory, { recursive: true });
+        await fs.writeFile(sessionFile, JSON.stringify(contents), 'utf8');
+        opts.emit({ type: 'result', durationMs: Date.now() - started, costUsd: null });
+      }
     },
   };
 }
