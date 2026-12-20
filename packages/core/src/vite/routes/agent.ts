@@ -241,6 +241,19 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
       if (!enabled) return json(res, 404, { error: 'agent panel disabled' });
       if (method !== 'GET') assertOpen();
 
+      if (method === 'POST' && url.pathname === '/openrouter-key') {
+        const guard = validateMutationRequest(req, { requireJsonBody: true });
+        if (!guard.ok) return json(res, guard.status, { error: guard.error });
+        const body = (await readBody(req, AGENT_BODY_LIMIT)) as { apiKey?: unknown };
+        assertOpen();
+        if (typeof body.apiKey !== 'string' || !/^sk-or-v1-[A-Za-z0-9_-]{30,}$/.test(body.apiKey.trim())) {
+          return json(res, 400, { error: 'Enter a valid OpenRouter API key.' });
+        }
+        const directory = path.join(ctx.userCwd, 'node_modules', '.open-slide');
+        await fs.mkdir(directory, { recursive: true });
+        await fs.writeFile(path.join(directory, 'openrouter-api-key'), body.apiKey.trim(), { encoding: 'utf8', mode: 0o600 });
+        return json(res, 200, { ok: true });
+      }
       if (method === 'POST' && url.pathname === '/gemini-key') {
         const guard = validateMutationRequest(req, { requireJsonBody: true });
         if (!guard.ok) return json(res, guard.status, { error: guard.error });
