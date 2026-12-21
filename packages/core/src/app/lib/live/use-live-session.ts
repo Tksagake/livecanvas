@@ -317,12 +317,14 @@ function syncStream(enabled: boolean) {
     connectSocket();
     if (typeof EventSource !== 'undefined') {
       aiEventSource = new EventSource('/__live/events');
-      aiEventSource.addEventListener('open-slide:live-ai', (event) => {
+      const dispatchAIEvent = (event: Event) => {
         try {
           const payload = JSON.parse((event as MessageEvent).data) as unknown;
           for (const listener of aiEventListeners) listener(payload);
         } catch { /* Ignore malformed provider events. */ }
-      });
+      };
+      aiEventSource.addEventListener('open-slide:live-ai', dispatchAIEvent);
+      aiEventSource.addEventListener('open-slide:live-ai-reset', dispatchAIEvent);
     }
   } else {
     if (reconnectTimer !== null) clearTimeout(reconnectTimer);
