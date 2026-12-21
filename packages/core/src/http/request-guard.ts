@@ -7,24 +7,26 @@ function headerValue(req: Connect.IncomingMessage, name: string): string | null 
   return (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? null;
 }
 
-function firstCommaToken(value: string | null): string | null {
-  if (!value) return null;
-  const [first] = value.split(',', 1);
-  return first?.trim() || null;
-}
-
-function requestProto(req: Connect.IncomingMessage): 'http' | 'https' {
-  const forwarded = firstCommaToken(headerValue(req, 'x-forwarded-proto'))?.toLowerCase();
-  if (forwarded === 'http' || forwarded === 'https') return forwarded;
-  return 'encrypted' in req.socket && req.socket.encrypted ? 'https' : 'http';
-}
-
 function normalizedOrigin(origin: string): string | null {
   try {
     const url = new URL(origin);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
     return `${url.protocol}//${url.host}`.toLowerCase();
   } catch {
     return null;
+  }
+}
+
+function isLoopbackHost(hostHeader: string): boolean {
+  try {
+    const hostname = new URL(`http://${hostHeader}`).hostname.toLowerCase();
+    return hostname === 'localhost'
+      || hostname === '127.0.0.1'
+      || hostname === '[::1]'
+      || hostname === '::1';
+  } catch {
+    return false;
   }
 }
 
@@ -34,18 +36,22 @@ export function validateMutationRequest(
 ): MutationRequestValidationResult {
   if (opts.requireJsonBody) {
     const contentType = headerValue(req, 'content-type')?.toLowerCase();
-    if (!contentType?.startsWith('application/json')) {
-      return {
-        ok: false,
-        status: 415,
-        error: 'content-type must be application/json',
-      };
+    if (!contentType || !/^application\/json(?:\s*;|\s*$)/.test(contentType)) {
+      return { ok: false, status: 415, error: 'content-type must be application/json' };
     }
   }
 
-  const fetchSite = firstCommaToken(headerValue(req, 'sec-fetch-site'))?.toLowerCase();
+  const fetchSite = headerValue(req, 'sec-fetch-site')?.toLowerCase();
   if (fetchSite === 'cross-site') {
     return { ok: false, status: 403, error: 'cross-site request blocked' };
+  }
+
+  // This adapter is intentionally loopback-only. Never trust Host or
+  // X-Forwarded-Host to establish a trusted origin: a DNS-rebinding hostname
+  // can resolve to loopback while still being controlled by an attacker.
+  const host = headerValue(req, 'host');
+  if (!host || !isLoopbackHost(host)) {
+    return { ok: false, status: 403, error: 'host must be a loopback hostname' };
   }
 
   const originRaw = headerValue(req, 'origin');
@@ -55,21 +61,12 @@ export function validateMutationRequest(
   }
 
   const actualOrigin = normalizedOrigin(originRaw);
-  if (!actualOrigin) {
-    return { ok: false, status: 403, error: 'invalid origin header' };
-  }
+  if (!actualOrigin) return { ok: false, status: 403, error: 'invalid origin header' };
 
-  const host = firstCommaToken(headerValue(req, 'x-forwarded-host')) ?? headerValue(req, 'host');
-  if (!host) {
-    return { ok: false, status: 400, error: 'missing host header' };
-  }
-  const expectedOrigin = `${requestProto(req)}://${host}`.toLowerCase();
+  const encrypted = 'encrypted' in req.socket && Boolean(req.socket.encrypted);
+  const expectedOrigin = `${encrypted ? 'https' : 'http'}://${host}`.toLowerCase();
   if (actualOrigin !== expectedOrigin) {
-    return {
-      ok: false,
-      status: 403,
-      error: 'origin mismatch',
-    };
+    return { ok: false, status: 403, error: 'origin mismatch' };
   }
 
   return { ok: true };
