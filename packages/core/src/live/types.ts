@@ -1,4 +1,5 @@
 export const LIVE_SESSION_STATUSES = ['preparing', 'live', 'ended'] as const;
+export const LIVE_SESSION_EVENT = 'open-slide:live-session';
 
 export type LiveSessionStatus = (typeof LIVE_SESSION_STATUSES)[number];
 
