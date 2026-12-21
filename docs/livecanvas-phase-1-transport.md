@@ -35,7 +35,7 @@ Full session changes, including per-slide freeze state, are broadcast to connect
 
 ## SSE: one-way AI/provider event stream
 
-Connect to `GET /__live/events` using the browser EventSource API. The server forwards the existing provider-independent agent event stream as `open-slide:live-ai` events. The Live Deck client subscribes to this stream for AI progress and to the dedicated WebSocket for session events. This includes assistant text deltas, tool lifecycle events, errors, questions and turn results. EventSource reconnects automatically; comment heartbeats keep idle connections alive.
+Connect to `GET /__live/events` using the browser EventSource API. The server forwards the existing provider-independent agent event stream as `open-slide:live-ai` events. The Live Deck client subscribes to this stream for AI progress and to the dedicated WebSocket for session events. This includes assistant text deltas, tool lifecycle events, errors, questions and turn results. EventSource reconnects automatically; each event has an epoch-scoped SSE ID and the server replays missed events from a bounded in-memory history (up to 500 events / 2 MiB). If the cursor predates the replay window or belongs to a restarted server epoch, the server emits `open-slide:live-ai-reset` so consumers know their incremental stream has a gap. Comment heartbeats keep idle connections alive.
 
 The bridge is wired at the agent store subscription. Claude and Codex already emit incremental events; OpenRouter chat completions and Gemini Interactions now use their streaming APIs and forward text deltas as they arrive. Provider adapters that do not support streaming must not be described as incremental. The browser receives a provider-neutral event envelope and does not need a provider SDK.
 
@@ -43,7 +43,7 @@ SSE is intentionally server-to-client. Presenter commands travel over WebSocket 
 
 ## Reconnect and ordering
 
-Session events include a monotonically increasing store revision. The client loads an HTTP snapshot after each WebSocket connection/reconnection before relying on subsequent session events. AI/provider events are forwarded in order as they arrive; the client must not replay presenter commands automatically after reconnect because commands need operation IDs before they can be retried safely. It must not replay presenter commands automatically after reconnect; commands need operation IDs before they can be retried safely.
+Session events include a monotonically increasing store revision. The client loads an HTTP snapshot after each WebSocket connection/reconnection before relying on subsequent session events. AI/provider events are forwarded in order as they arrive and replayed after an EventSource reconnect while they remain in the bounded history. A replay-window reset is explicitly signalled; consumers should refresh the relevant agent/session snapshot. The client must not replay presenter commands automatically after reconnect because commands need operation IDs before they can be retried safely. It must not replay presenter commands automatically after reconnect; commands need operation IDs before they can be retried safely.
 
 ## Security boundary
 
