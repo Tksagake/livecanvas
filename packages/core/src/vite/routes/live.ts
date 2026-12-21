@@ -16,6 +16,8 @@ import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts
 
 const BODY_LIMIT = 64 * 1024;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const MAX_AGENT_EVENT_HISTORY = 500;
+const MAX_AGENT_EVENT_HISTORY_BYTES = 2 * 1024 * 1024;
 const SESSION_ID_RE = /^live-[a-f0-9]{24}$/;
 
 type LiveSessionPatch = Partial<Pick<
@@ -88,6 +90,9 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: BODY_LIMIT });
   const sockets = new Set<WebSocket>();
   const sseClients = new Set<ServerResponse>();
+  const agentEventHistory: Array<{ id: number; frame: string; bytes: number }> = [];
+  let agentEventSequence = 0;
+  let agentEventHistoryBytes = 0;
 
   const sendSocket = (client: WebSocket, payload: unknown) => {
     if (client.readyState !== WebSocket.OPEN) return;
@@ -110,9 +115,19 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   store.subscribe(broadcast);
 
   const publishAgentEvent = (event: unknown) => {
-    const payload = { type: 'agent.event', data: event };
+    const id = ++agentEventSequence;
+    const payload = { type: 'agent.event', id, data: event };
+    const serialized = JSON.stringify(payload);
+    const frame = \`id: \${id}\nevent: open-slide:live-ai\ndata: \${serialized}\n\n\`;
+    const bytes = Buffer.byteLength(frame);
+    agentEventHistory.push({ id, frame, bytes });
+    agentEventHistoryBytes += bytes;
+    while (agentEventHistory.length > MAX_AGENT_EVENT_HISTORY || agentEventHistoryBytes > MAX_AGENT_EVENT_HISTORY_BYTES) {
+      const removed = agentEventHistory.shift();
+      if (removed) agentEventHistoryBytes -= removed.bytes;
+    }
+
     for (const client of sockets) sendSocket(client, payload);
-    const frame = `event: open-slide:live-ai\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const client of sseClients) {
       if (client.destroyed || client.writableLength > MAX_BUFFERED_BYTES) {
         client.destroy();
@@ -239,6 +254,26 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         res.flushHeaders?.();
         res.write(': LiveCanvas AI event stream connected\n\n');
         sseClients.add(res);
+
+        const rawLastEventId = req.headers['last-event-id'];
+        const lastEventIdValue = Array.isArray(rawLastEventId) ? rawLastEventId[0] : rawLastEventId;
+        const lastEventId = lastEventIdValue && /^\d+$/.test(lastEventIdValue) ? Number(lastEventIdValue) : null;
+        if (lastEventId !== null) {
+          const earliestAvailable = agentEventHistory[0]?.id ?? agentEventSequence + 1;
+          if (lastEventId > agentEventSequence || lastEventId < earliestAvailable - 1) {
+            const reset = JSON.stringify({
+              type: 'agent.stream-reset',
+              reason: 'replay-window-exceeded',
+              latestEventId: agentEventSequence,
+            });
+            res.write(\`id: \${agentEventSequence}\nevent: open-slide:live-ai-reset\ndata: \${reset}\n\n\`);
+          } else {
+            for (const item of agentEventHistory) {
+              if (item.id > lastEventId) res.write(item.frame);
+            }
+          }
+        }
+
         const heartbeat = setInterval(() => {
           if (res.destroyed || res.writableLength > MAX_BUFFERED_BYTES) {
             res.destroy();
