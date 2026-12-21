@@ -125,6 +125,8 @@ describe('session revision recovery', () => {
     recovered.update(session.id, { aiPaused: true });
     expect(recovered.rev()).toBe(previousRevision + 1);
     expect(recovered.get(session.id)?.frozenSlides).toEqual({ opening: true });
+    await recovered.close();
+    await first.close();
   });
 
   it('preserves and rejects malformed persisted data instead of silently starting empty', async () => {
@@ -133,6 +135,16 @@ describe('session revision recovery', () => {
     await writeFile(file, '{not-json', 'utf8');
     expect(() => createLiveSessionStore({ file })).toThrow(/original file was preserved/);
     expect(await readFile(file, 'utf8')).toBe('{not-json');
+  });
+
+  it('surfaces persistence failures from flush and shutdown', async () => {
+    const blockedParent = path.join(dir, 'not-a-directory');
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(blockedParent, 'file');
+    const store = createLiveSessionStore({ file: path.join(blockedParent, 'sessions.json') });
+    store.create();
+    await expect(store.flush()).rejects.toThrow();
+    await expect(store.close()).rejects.toThrow();
   });
 
   it('returns defensive copies so callers cannot mutate stored freeze state', () => {
