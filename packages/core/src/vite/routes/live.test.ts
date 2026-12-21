@@ -153,6 +153,21 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     const payload = JSON.parse(String(eventFrame[0])) as { type: string; data: { session: { frozenSlides: Record<string, boolean> }; rev: number } };
     expect(payload.type).toBe('session.event');
     expect(payload.data).toMatchObject({ rev: 1, session: { id: created.id, frozenSlides: {} } });
+
+    const updateEventPromise = once(client, 'message');
+    const updateResponsePromise = once(client, 'message');
+    client.send(JSON.stringify({
+      type: 'session.update',
+      requestId: 'update-1',
+      sessionId: created.id,
+      expectedRev: 1,
+      patch: { frozenSlides: { opening: true } },
+    }));
+    const updateEvent = JSON.parse(String((await updateEventPromise)[0])) as { type: string; data: { rev: number; session: { frozenSlides: Record<string, boolean> } } };
+    const updateResponse = JSON.parse(String((await updateResponsePromise)[0])) as { type: string; requestId: string; rev: number };
+    expect(updateEvent).toMatchObject({ type: 'session.event', data: { rev: 2, session: { frozenSlides: { opening: true } } } });
+    expect(updateResponse).toMatchObject({ type: 'session.updated', requestId: 'update-1', rev: 2 });
+
     const closed = once(client, 'close');
     client.close();
     await closed;
