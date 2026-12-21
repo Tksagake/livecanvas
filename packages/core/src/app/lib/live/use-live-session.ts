@@ -169,16 +169,20 @@ export async function loadLiveSessions(): Promise<void> {
 export async function loadLiveSession(id: string): Promise<LiveDeckSession | null> {
   if (!available) return null;
   try {
-    return await loadSnapshot<LiveDeckSession>(
+    await loadSnapshot<LiveDeckSession>(
       `/__live/sessions/${encodeURIComponent(id)}`,
       (session) => setState((prev) => ({ full: { ...prev.full, [id]: session } })),
     );
+    return state.full[id] ?? null;
   } catch (error) {
     if (error instanceof LiveRequestError && error.status === 404) {
       setState((prev) => {
         const { [id]: _missing, ...full } = prev.full;
         return { full, sessions: prev.sessions.filter((item) => item.id !== id), activeId: prev.activeId === id ? null : prev.activeId };
       });
+      if (state.activeId === null) {
+        try { localStorage.removeItem(ACTIVE_KEY); } catch {}
+      }
     }
     return state.full[id] ?? null;
   }
