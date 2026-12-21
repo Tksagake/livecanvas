@@ -123,6 +123,8 @@ function applyEvent(event: LiveSessionEvent & { rev?: number }) {
 }
 
 const recovering = new Set<(LiveSessionEvent & { rev?: number })[]>();
+let snapshotSequence = 0;
+const latestSnapshotRequests = new Map<string, number>();
 
 function receive(event: LiveSessionEvent & { rev?: number }) {
   for (const missed of recovering) missed.push(event);
@@ -132,11 +134,14 @@ function receive(event: LiveSessionEvent & { rev?: number }) {
 async function loadSnapshot<T>(
   path: string,
   apply: (snapshot: T) => void,
-): Promise<T> {
+): Promise<T | null> {
+  const sequence = ++snapshotSequence;
   const missed: (LiveSessionEvent & { rev?: number })[] = [];
+  latestSnapshotRequests.set(path, sequence);
   recovering.add(missed);
   try {
     const { rev, ...snapshot } = await request<LiveSessionSnapshot<T>>(path);
+    if (latestSnapshotRequests.get(path) !== sequence) return null;
     // Apply the snapshot, then replay every event that arrived while the
     // request was in flight. This also handles unrelated-session events
     // because the revision counter is shared by the whole store.
@@ -146,7 +151,11 @@ async function loadSnapshot<T>(
       if ((event.rev ?? 0) > rev) applyEvent(event);
     }
     return snapshot as T;
+  } catch (error) {
+    if (latestSnapshotRequests.get(path) !== sequence) return null;
+    throw error;
   } finally {
+    if (latestSnapshotRequests.get(path) === sequence) latestSnapshotRequests.delete(path);
     recovering.delete(missed);
   }
 }
@@ -344,7 +353,10 @@ function syncStream(enabled: boolean) {
 function retainStream() {
   streamConsumers += 1;
   if (streamConsumers === 1) syncStream(true);
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     streamConsumers = Math.max(0, streamConsumers - 1);
     if (streamConsumers === 0) syncStream(false);
   };
