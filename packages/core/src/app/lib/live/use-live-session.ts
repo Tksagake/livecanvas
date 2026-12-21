@@ -24,6 +24,15 @@ function readActiveId(): string | null {
 let state: State = { sessions: [], full: {}, loaded: false, activeId: readActiveId() };
 const listeners = new Set<() => void>();
 let streaming = false;
+let socket: WebSocket | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let aiEventSource: EventSource | null = null;
+const aiEventListeners = new Set<(event: unknown) => void>();
+
+export function subscribeLiveAIEvents(listener: (event: unknown) => void) {
+  aiEventListeners.add(listener);
+  return () => aiEventListeners.delete(listener);
+}
 
 function setState(patch: Partial<State> | ((prev: State) => Partial<State>)) {
   const next = typeof patch === 'function' ? patch(state) : patch;
