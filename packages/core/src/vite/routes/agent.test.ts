@@ -60,7 +60,7 @@ function setup() {
     const req = Object.assign(new PassThrough(), {
       method,
       url,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', host: '127.0.0.1:5173' },
       socket: { remoteAddress: '127.0.0.1' },
     });
     const response = { status: 0, body: {} as Record<string, unknown> };

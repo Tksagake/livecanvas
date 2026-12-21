@@ -154,8 +154,19 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     expect(payload.type).toBe('session.event');
     expect(payload.data).toMatchObject({ rev: 1, session: { id: created.id, frozenSlides: {} } });
 
-    const updateEventPromise = once(client, 'message');
-    const updateResponsePromise = once(client, 'message');
+    const updateFrames: Array<Record<string, unknown>> = [];
+    const updateFramesReady = new Promise<void>((resolve) => {
+      const onMessage = (data: unknown) => {
+        const frame = JSON.parse(String(data)) as Record<string, unknown>;
+        if (frame.type !== 'session.event' && frame.type !== 'session.updated') return;
+        updateFrames.push(frame);
+        if (updateFrames.length === 2) {
+          client.off('message', onMessage);
+          resolve();
+        }
+      };
+      client.on('message', onMessage);
+    });
     client.send(JSON.stringify({
       type: 'session.update',
       requestId: 'update-1',
@@ -163,8 +174,9 @@ describe('LiveCanvas HTTP and realtime transport', () => {
       expectedRev: 1,
       patch: { frozenSlides: { opening: true } },
     }));
-    const updateEvent = JSON.parse(String((await updateEventPromise)[0])) as { type: string; data: { rev: number; session: { frozenSlides: Record<string, boolean> } } };
-    const updateResponse = JSON.parse(String((await updateResponsePromise)[0])) as { type: string; requestId: string; rev: number };
+    await updateFramesReady;
+    const updateEvent = updateFrames.find((frame) => frame.type === 'session.event') as { type: string; data: { rev: number; session: { frozenSlides: Record<string, boolean> } } };
+    const updateResponse = updateFrames.find((frame) => frame.type === 'session.updated') as { type: string; requestId: string; rev: number };
     expect(updateEvent).toMatchObject({ type: 'session.event', data: { rev: 2, session: { frozenSlides: { opening: true } } } });
     expect(updateResponse).toMatchObject({ type: 'session.updated', requestId: 'update-1', rev: 2 });
 
