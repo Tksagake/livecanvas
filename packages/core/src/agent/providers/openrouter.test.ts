@@ -55,13 +55,17 @@ describe('OpenRouter streaming', () => {
       { choices: [{ delta: {}, finish_reason: 'tool_calls' }] },
     ];
     const encoder = new TextEncoder();
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream<Uint8Array>({
+    const makeResponse = (items: unknown[]) => new Response(new ReadableStream<Uint8Array>({
       start(controller) {
-        for (const chunk of chunks) controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+        for (const item of items) controller.enqueue(encoder.encode(`data: ${JSON.stringify(item)}\n\n`));
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         controller.close();
       },
-    }), { status: 200, headers: { 'content-type': 'text/event-stream' } })));
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(makeResponse(chunks))
+      .mockResolvedValueOnce(makeResponse([{ choices: [{ delta: { content: 'Done' } }] }])));
+
 
     const events: ProviderEvent[] = [];
     await createOpenRouterProvider().run(options(events));
