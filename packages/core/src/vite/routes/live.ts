@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -92,6 +93,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const sseClients = new Set<ServerResponse>();
   const agentEventHistory: Array<{ id: number; frame: string; bytes: number }> = [];
   let agentEventSequence = 0;
+  const agentEventEpoch = randomUUID();
   let agentEventHistoryBytes = 0;
 
   const sendSocket = (client: WebSocket, payload: unknown) => {
@@ -116,9 +118,10 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
 
   const publishAgentEvent = (event: unknown) => {
     const id = ++agentEventSequence;
-    const payload = { type: 'agent.event', id, data: event };
+    const eventId = agentEventEpoch + ':' + id;
+    const payload = { type: 'agent.event', id, eventId, data: event };
     const serialized = JSON.stringify(payload);
-    const frame = 'id: ' + id + '\nevent: open-slide:live-ai\ndata: ' + serialized + '\n\n';
+    const frame = 'id: ' + eventId + '\nevent: open-slide:live-ai\ndata: ' + serialized + '\n\n';
     const bytes = Buffer.byteLength(frame);
     agentEventHistory.push({ id, frame, bytes });
     agentEventHistoryBytes += bytes;
@@ -257,19 +260,25 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
 
         const rawLastEventId = req.headers['last-event-id'];
         const lastEventIdValue = Array.isArray(rawLastEventId) ? rawLastEventId[0] : rawLastEventId;
-        const lastEventId = lastEventIdValue && /^\d+$/.test(lastEventIdValue) ? Number(lastEventIdValue) : null;
-        if (lastEventId !== null) {
+        if (lastEventIdValue !== undefined) {
+          const parsedLastEventId = /^([a-f0-9-]+):(\d+)$/i.exec(lastEventIdValue);
+          const lastEventEpoch = parsedLastEventId?.[1] ?? null;
+          const lastEventSequence = parsedLastEventId ? Number(parsedLastEventId[2]) : null;
           const earliestAvailable = agentEventHistory[0]?.id ?? agentEventSequence + 1;
-          if (lastEventId > agentEventSequence || lastEventId < earliestAvailable - 1) {
+          if (lastEventEpoch !== agentEventEpoch
+            || lastEventSequence === null
+            || !Number.isSafeInteger(lastEventSequence)
+            || lastEventSequence > agentEventSequence
+            || lastEventSequence < earliestAvailable - 1) {
             const reset = JSON.stringify({
               type: 'agent.stream-reset',
               reason: 'replay-window-exceeded',
               latestEventId: agentEventSequence,
             });
-            res.write('id: ' + agentEventSequence + '\nevent: open-slide:live-ai-reset\ndata: ' + reset + '\n\n');
+            res.write('id: ' + agentEventEpoch + ':' + agentEventSequence + '\nevent: open-slide:live-ai-reset\ndata: ' + reset + '\n\n');
           } else {
             for (const item of agentEventHistory) {
-              if (item.id > lastEventId) res.write(item.frame);
+              if (item.id > lastEventSequence) res.write(item.frame);
             }
           }
         }
