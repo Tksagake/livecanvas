@@ -119,10 +119,9 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         sseClients.delete(client);
         continue;
       }
-      if (!client.write(frame)) {
-        client.destroy();
-        sseClients.delete(client);
-      }
+      // A false return only means the writable buffer is full. Keep the
+      // connection alive and let the bounded buffer check/heartbeat evict it
+      // if the consumer remains slow.
     }
   };
 
@@ -302,6 +301,10 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
           const guard = validateMutationRequest(req);
           if (!guard.ok) return json(res, guard.status, { error: guard.error });
           assertOpen();
+          const expectedRev = parseExpectedRevision(req);
+          if (expectedRev === 'invalid') return json(res, 400, { error: 'invalid If-Match revision' });
+          if (expectedRev !== null && expectedRev !== store.rev()) return json(res, 409, { error: 'session revision conflict', rev: store.rev() });
+          if (!store.get(id)) return json(res, 404, { error: 'session not found' });
           store.remove(id);
           return json(res, 200, { ok: true, rev: store.rev() });
         }
