@@ -31,13 +31,13 @@ Server messages:
 - `agent.event`: an incremental provider/agent event forwarded from the existing agent runner.
 - `session.error`: a stable error code for invalid messages, patches, or missing sessions.
 
-Session changes are broadcast to connected local clients. The endpoint rejects non-loopback and cross-origin clients, enforces a maximum frame size, and closes connections during server shutdown.
+Full session changes, including per-slide freeze state, are broadcast to connected local clients with a monotonically increasing revision. Clients discard stale events and reconcile snapshots against the latest applied revision. HTTP mutation responses include the resulting revision; clients may send that revision in `If-Match` to reject stale writes with `409`. The endpoint rejects non-loopback sockets and non-loopback Host headers, validates same-origin requests without trusting forwarded-host headers, enforces a maximum frame size, applies a slow-client buffer limit, and force-closes remaining clients during bounded server shutdown.
 
 ## SSE: one-way AI/provider event stream
 
 Connect to `GET /__live/events` using the browser EventSource API. The server forwards the existing provider-independent agent event stream as `open-slide:live-ai` events. The Live Deck client subscribes to this stream for AI progress and to the dedicated WebSocket for session events. This includes assistant text deltas, tool lifecycle events, errors, questions and turn results. EventSource reconnects automatically; comment heartbeats keep idle connections alive.
 
-The bridge is wired at the agent store subscription, so incremental provider events are forwarded as they arrive rather than waiting for a completed response. The browser receives a provider-neutral event envelope and does not need a provider SDK.
+The bridge is wired at the agent store subscription. Claude and Codex already emit incremental events; OpenRouter chat completions and Gemini Interactions now use their streaming APIs and forward text deltas as they arrive. Provider adapters that do not support streaming must not be described as incremental. The browser receives a provider-neutral event envelope and does not need a provider SDK.
 
 SSE is intentionally server-to-client. Presenter commands travel over WebSocket or HTTP. The upstream provider adapters continue to own their HTTP streaming protocol; this SSE endpoint is the server-to-browser fan-out, not a replacement provider API.
 
@@ -47,4 +47,4 @@ Session events include a monotonically increasing store revision. The client loa
 
 ## Security boundary
 
-These routes are development-server-local functionality. HTTP, SSE and WebSocket access is restricted to loopback requests; WebSocket upgrades and SSE requests also validate the request origin. Do not expose this adapter as a production network service. A production deployment needs an authenticated session transport and explicit origin/identity checks.
+These routes are development-server-local functionality. HTTP, SSE and WebSocket access is restricted to loopback sockets and loopback Host names; request origin validation does not trust forwarded-host/proto headers. Do not expose this adapter as a production network service. A production deployment needs an authenticated session transport and explicit origin/identity checks.
