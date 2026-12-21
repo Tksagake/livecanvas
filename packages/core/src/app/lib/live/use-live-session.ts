@@ -194,12 +194,16 @@ export async function createLiveSession(input: {
 } = {}): Promise<LiveDeckSession> {
   const created = await request<LiveSessionSnapshot<LiveDeckSession>>('/__live/sessions', json('POST', input));
   const { rev, ...session } = created;
-  setState((prev) => ({
-    full: { ...prev.full, [session.id]: session },
-    sessions: upsert(prev.sessions, liveSessionSummary(session)),
-    loaded: true,
-    rev: Math.max(prev.rev, rev),
-  }));
+  if (rev >= state.rev) {
+    setState((prev) => ({
+      full: { ...prev.full, [session.id]: session },
+      sessions: upsert(prev.sessions, liveSessionSummary(session)),
+      loaded: true,
+      rev,
+    }));
+  } else {
+    void loadLiveSession(session.id);
+  }
   setActiveLiveSession(session.id);
   return session;
 }
@@ -210,10 +214,19 @@ export async function updateLiveSession(
     'title' | 'topic' | 'themeId' | 'status' | 'activeSlideId' | 'aiPaused' | 'listening' | 'frozenSlides'
   >>,
 ): Promise<LiveDeckSession> {
-  const updated = await request<LiveSessionSnapshot<LiveDeckSession>>(
-    `/__live/sessions/${encodeURIComponent(id)}`,
-    json('PATCH', patch, { 'if-match': String(state.rev) }),
-  );
+  let updated: LiveSessionSnapshot<LiveDeckSession>;
+  try {
+    updated = await request<LiveSessionSnapshot<LiveDeckSession>>(
+      `/__live/sessions/${encodeURIComponent(id)}`,
+      json('PATCH', patch, { 'if-match': String(state.rev) }),
+    );
+  } catch (error) {
+    if (error instanceof LiveRequestError && error.status === 409) {
+      await loadLiveSession(id);
+      await loadLiveSessions();
+    }
+    throw error;
+  }
   const { rev, ...session } = updated;
   if (rev >= state.rev) {
     setState((prev) => ({
@@ -226,11 +239,21 @@ export async function updateLiveSession(
 }
 
 export async function deleteLiveSession(id: string): Promise<void> {
-  const result = await request<{ ok: true; rev: number }>(
-    `/__live/sessions/${encodeURIComponent(id)}`,
-    { method: 'DELETE', headers: { 'if-match': String(state.rev) } },
-  );
+  let result: { ok: true; rev: number };
+  try {
+    result = await request<{ ok: true; rev: number }>(
+      `/__live/sessions/${encodeURIComponent(id)}`,
+      { method: 'DELETE', headers: { 'if-match': String(state.rev) } },
+    );
+  } catch (error) {
+    if (error instanceof LiveRequestError && error.status === 409) {
+      await loadLiveSession(id);
+      await loadLiveSessions();
+    }
+    throw error;
+  }
   applyEvent({ type: 'session-removed', sessionId: id, rev: result.rev });
+  if (result.rev < state.rev) resync();
 }
 
 export function setActiveLiveSession(id: string | null): void {
