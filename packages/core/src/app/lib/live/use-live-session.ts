@@ -49,7 +49,11 @@ class LiveRequestError extends Error {
 
 export function subscribeLiveAIEvents(listener: (event: unknown) => void) {
   aiEventListeners.add(listener);
-  return () => aiEventListeners.delete(listener);
+  const release = retainStream();
+  return () => {
+    aiEventListeners.delete(listener);
+    release();
+  };
 }
 
 function setState(patch: Partial<State> | ((prev: State) => Partial<State>)) {
@@ -128,20 +132,18 @@ function receive(event: LiveSessionEvent & { rev?: number }) {
 async function loadSnapshot<T>(
   path: string,
   apply: (snapshot: T) => void,
-  affects: (event: LiveSessionEvent) => boolean,
 ): Promise<T> {
   const missed: (LiveSessionEvent & { rev?: number })[] = [];
   recovering.add(missed);
   try {
     const { rev, ...snapshot } = await request<LiveSessionSnapshot<T>>(path);
-    // Do not let a slower HTTP snapshot overwrite state already advanced by
-    // a newer WebSocket event.
-    if (rev >= state.rev) {
-      apply(snapshot as T);
-      setState({ rev });
-    }
+    // Apply the snapshot, then replay every event that arrived while the
+    // request was in flight. This also handles unrelated-session events
+    // because the revision counter is shared by the whole store.
+    apply(snapshot as T);
+    setState({ rev });
     for (const event of missed) {
-      if ((event.rev ?? 0) > rev && affects(event)) applyEvent(event);
+      if ((event.rev ?? 0) > rev) applyEvent(event);
     }
     return snapshot as T;
   } finally {
@@ -155,7 +157,6 @@ export async function loadLiveSessions(): Promise<void> {
     await loadSnapshot<{ sessions: LiveDeckSessionSummary[] }>(
       '/__live/sessions',
       ({ sessions }) => setState({ sessions, loaded: true }),
-      (event) => event.type === 'session' || event.type === 'session-removed',
     );
     if (state.activeId && !state.sessions.some((session) => session.id === state.activeId)) {
       setActiveLiveSession(null);
@@ -171,9 +172,6 @@ export async function loadLiveSession(id: string): Promise<LiveDeckSession | nul
     return await loadSnapshot<LiveDeckSession>(
       `/__live/sessions/${encodeURIComponent(id)}`,
       (session) => setState((prev) => ({ full: { ...prev.full, [id]: session } })),
-      (event) => event.type === 'session'
-        ? event.session.id === id
-        : event.sessionId === id,
     );
   } catch (error) {
     if (error instanceof LiveRequestError && error.status === 404) {
