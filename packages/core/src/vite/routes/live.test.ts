@@ -200,9 +200,12 @@ describe('LiveCanvas HTTP and realtime transport', () => {
       signal: replayController.signal,
     });
     const replayReader = replayResponse.body!.getReader();
-    await replayReader.read(); // initial comment
-    const replay = await replayReader.read();
-    const replayFrame = new TextDecoder().decode(replay.value);
+    let replayFrame = '';
+    while (!replayFrame.includes('event: open-slide:live-ai')) {
+      const replay = await replayReader.read();
+      if (replay.done) break;
+      replayFrame += new TextDecoder().decode(replay.value);
+    }
     expect(replayFrame).toContain(`id: ${epoch}:1`);
     expect(replayFrame).toContain('event: open-slide:live-ai');
     expect(replayFrame).toContain('"text":"Hello"');
@@ -215,9 +218,12 @@ describe('LiveCanvas HTTP and realtime transport', () => {
       signal: resetController.signal,
     });
     const resetReader = resetResponse.body!.getReader();
-    await resetReader.read(); // initial comment
-    const reset = await resetReader.read();
-    const resetFrame = new TextDecoder().decode(reset.value);
+    let resetFrame = '';
+    while (!resetFrame.includes('event: open-slide:live-ai-reset')) {
+      const reset = await resetReader.read();
+      if (reset.done) break;
+      resetFrame += new TextDecoder().decode(reset.value);
+    }
     expect(resetFrame).toContain('event: open-slide:live-ai-reset');
     expect(resetFrame).toContain('"reason":"replay-window-exceeded"');
     resetController.abort();
