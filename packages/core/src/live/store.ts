@@ -14,38 +14,52 @@ const SAVE_DEBOUNCE_MS = 100;
 const MAX_SESSIONS = 50;
 const TITLE_MAX = 100;
 
-type PersistedShape = { version: 1; sessions: LiveDeckSession[] };
+type PersistedShape = { version: 2; revision: number; sessions: LiveDeckSession[] };
 type Listener = (event: LiveSessionEvent & { rev: number }) => void;
 
 function newSessionId(): string {
   return `live-${randomBytes(12).toString('hex')}`;
 }
 
-function readPersisted(file: string): LiveDeckSession[] {
-  if (!existsSync(file)) return [];
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<PersistedShape>;
-    if (parsed.version !== 1 || !Array.isArray(parsed.sessions)) return [];
-    return parsed.sessions.filter(isLiveDeckSession);
-  } catch {
-    return [];
-  }
-}
-
 function isLiveDeckSession(value: unknown): value is LiveDeckSession {
-  if (!value || typeof value !== 'object') return false;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const s = value as Record<string, unknown>;
-  return typeof s.id === 'string'
-    && typeof s.title === 'string'
+  if (!(typeof s.id === 'string' && typeof s.title === 'string'
     && (s.topic === null || typeof s.topic === 'string')
     && (s.themeId === null || typeof s.themeId === 'string')
     && (s.status === 'preparing' || s.status === 'live' || s.status === 'ended')
     && (s.activeSlideId === null || typeof s.activeSlideId === 'string')
-    && typeof s.aiPaused === 'boolean'
-    && typeof s.listening === 'boolean'
-    && !!s.frozenSlides && typeof s.frozenSlides === 'object'
-    && typeof s.createdAt === 'string'
-    && typeof s.updatedAt === 'string';
+    && typeof s.aiPaused === 'boolean' && typeof s.listening === 'boolean'
+    && !!s.frozenSlides && typeof s.frozenSlides === 'object' && !Array.isArray(s.frozenSlides)
+    && typeof s.createdAt === 'string' && typeof s.updatedAt === 'string')) return false;
+  return Object.entries(s.frozenSlides as Record<string, unknown>).every(
+    ([key, frozen]) => key.length > 0 && typeof frozen === 'boolean',
+  );
+}
+
+function readPersisted(file: string): { sessions: LiveDeckSession[]; revision: number } {
+  if (!existsSync(file)) return { sessions: [], revision: 0 };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`LiveCanvas session store is unreadable at ${file}; the original file was preserved. ${String(error)}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`LiveCanvas session store has an invalid root object at ${file}; the original file was preserved.`);
+  }
+  const value = parsed as Record<string, unknown>;
+  if ((value.version !== 1 && value.version !== 2) || !Array.isArray(value.sessions)) {
+    throw new Error(`LiveCanvas session store has an unsupported format at ${file}; the original file was preserved.`);
+  }
+  if (!value.sessions.every(isLiveDeckSession)) {
+    throw new Error(`LiveCanvas session store contains invalid session data at ${file}; the original file was preserved.`);
+  }
+  const revision = value.version === 2 ? value.revision : 0;
+  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error(`LiveCanvas session store has an invalid revision at ${file}; the original file was preserved.`);
+  }
+  return { sessions: value.sessions, revision };
 }
 
 export type LiveSessionStore = ReturnType<typeof createLiveSessionStore>;
@@ -59,7 +73,9 @@ export function createLiveSessionStore(opts: { file: string | null }) {
   let saving: Promise<void> = Promise.resolve();
 
   if (opts.file) {
-    for (const session of readPersisted(opts.file)) sessions.set(session.id, session);
+    const persisted = readPersisted(opts.file);
+    rev = persisted.revision;
+    for (const session of persisted.sessions) sessions.set(session.id, session);
   }
 
   const emit = (event: LiveSessionEvent) => {
@@ -68,20 +84,24 @@ export function createLiveSessionStore(opts: { file: string | null }) {
   };
 
   const writeSnapshot = async (file: string, body: string) => {
-    const tmp = `${file}.tmp`;
+    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     try {
       await fs.mkdir(path.dirname(file), { recursive: true });
       await fs.writeFile(tmp, body, { encoding: 'utf8', mode: 0o600 });
       await fs.rename(tmp, file);
     } catch (error) {
-      console.error('[livecanvas] failed to save live sessions:', error);
       await fs.rm(tmp, { force: true }).catch(() => {});
+      throw error;
     }
   };
 
   const save = () => {
-    if (!opts.file || closed) return saving;
-    const body = JSON.stringify({ version: 1, sessions: [...sessions.values()] } satisfies PersistedShape);
+    if (!opts.file) return saving;
+    const body = JSON.stringify({
+      version: 2,
+      revision: rev,
+      sessions: [...sessions.values()],
+    } satisfies PersistedShape);
     saving = saving.then(() => writeSnapshot(opts.file!, body));
     return saving;
   };
@@ -91,13 +111,17 @@ export function createLiveSessionStore(opts: { file: string | null }) {
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      void save();
+      void save().catch((error) => console.error('[livecanvas] failed to persist live sessions:', error));
     }, SAVE_DEBOUNCE_MS);
+  };
+
+  const assertOpen = () => {
+    if (closed) throw new Error('live session store is closed');
   };
 
   const touch = (session: LiveDeckSession) => {
     session.updatedAt = new Date().toISOString();
-    emit({ type: 'session', session: liveSessionSummary(session) });
+    emit({ type: 'session', session: { ...session, frozenSlides: { ...session.frozenSlides } } });
     scheduleSave();
   };
 
@@ -108,10 +132,12 @@ export function createLiveSessionStore(opts: { file: string | null }) {
   }
 
   function get(id: string): LiveDeckSession | null {
-    return sessions.get(id) ?? null;
+    const session = sessions.get(id);
+    return session ? { ...session, frozenSlides: { ...session.frozenSlides } } : null;
   }
 
   function create(input: { title?: string; topic?: string | null; themeId?: string | null; activeSlideId?: string | null } = {}): LiveDeckSession {
+    assertOpen();
     const now = new Date().toISOString();
     const title = input.title?.trim().slice(0, TITLE_MAX) || 'Untitled Live Deck';
     const session: LiveDeckSession = {
@@ -137,7 +163,7 @@ export function createLiveSessionStore(opts: { file: string | null }) {
       emit({ type: 'session-removed', sessionId: stale.id });
     }
     touch(session);
-    return session;
+    return get(session.id)!;
   }
 
   function update(id: string, patch: {
@@ -150,6 +176,7 @@ export function createLiveSessionStore(opts: { file: string | null }) {
     listening?: boolean;
     frozenSlides?: Record<string, boolean>;
   }): LiveDeckSession {
+    assertOpen();
     const session = sessions.get(id);
     if (!session) throw new Error(`unknown live session: ${id}`);
     if (patch.title !== undefined) session.title = patch.title.trim().slice(0, TITLE_MAX) || 'Untitled Live Deck';
@@ -161,10 +188,11 @@ export function createLiveSessionStore(opts: { file: string | null }) {
     if (patch.listening !== undefined) session.listening = patch.listening;
     if (patch.frozenSlides !== undefined) session.frozenSlides = { ...patch.frozenSlides };
     touch(session);
-    return session;
+    return get(id)!;
   }
 
   function remove(id: string): boolean {
+    assertOpen();
     if (!sessions.delete(id)) return false;
     emit({ type: 'session-removed', sessionId: id });
     scheduleSave();
@@ -185,9 +213,9 @@ export function createLiveSessionStore(opts: { file: string | null }) {
   }
 
   async function close(): Promise<void> {
-    const last = flush();
+    if (closed) return saving;
     closed = true;
-    await last;
+    await flush();
   }
 
   return { list, get, create, update, remove, subscribe, flush, close, rev: () => rev };
