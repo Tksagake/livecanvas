@@ -188,20 +188,22 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     const frame = new TextDecoder().decode(event.value);
     expect(frame).toContain('event: open-slide:live-ai');
     expect(frame).toContain('"text":"Hello"');
+    const epoch = frame.match(/^id: ([a-f0-9-]+):1/m)?.[1];
+    expect(epoch).toBeTruthy();
 
     controller.abort();
     await reader.cancel().catch(() => {});
 
     const replayController = new AbortController();
     const replayResponse = await fetch(`${server.base}/__live/events`, {
-      headers: { 'last-event-id': '0' },
+      headers: { 'last-event-id': `${epoch}:0` },
       signal: replayController.signal,
     });
     const replayReader = replayResponse.body!.getReader();
     await replayReader.read(); // initial comment
     const replay = await replayReader.read();
     const replayFrame = new TextDecoder().decode(replay.value);
-    expect(replayFrame).toContain('id: 1');
+    expect(replayFrame).toContain(`id: ${epoch}:1`);
     expect(replayFrame).toContain('event: open-slide:live-ai');
     expect(replayFrame).toContain('"text":"Hello"');
     replayController.abort();
@@ -209,7 +211,7 @@ describe('LiveCanvas HTTP and realtime transport', () => {
 
     const resetController = new AbortController();
     const resetResponse = await fetch(`${server.base}/__live/events`, {
-      headers: { 'last-event-id': '99' },
+      headers: { 'last-event-id': `${epoch}:99` },
       signal: resetController.signal,
     });
     const resetReader = resetResponse.body!.getReader();
