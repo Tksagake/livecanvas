@@ -118,7 +118,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     const id = ++agentEventSequence;
     const payload = { type: 'agent.event', id, data: event };
     const serialized = JSON.stringify(payload);
-    const frame = \`id: \${id}\nevent: open-slide:live-ai\ndata: \${serialized}\n\n\`;
+    const frame = 'id: ' + id + '\nevent: open-slide:live-ai\ndata: ' + serialized + '\n\n';
     const bytes = Buffer.byteLength(frame);
     agentEventHistory.push({ id, frame, bytes });
     agentEventHistoryBytes += bytes;
@@ -266,7 +266,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
               reason: 'replay-window-exceeded',
               latestEventId: agentEventSequence,
             });
-            res.write(\`id: \${agentEventSequence}\nevent: open-slide:live-ai-reset\ndata: \${reset}\n\n\`);
+            res.write('id: ' + agentEventSequence + '\nevent: open-slide:live-ai-reset\ndata: ' + reset + '\n\n');
           } else {
             for (const item of agentEventHistory) {
               if (item.id > lastEventId) res.write(item.frame);
