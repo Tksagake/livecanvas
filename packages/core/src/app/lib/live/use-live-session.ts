@@ -78,6 +78,7 @@ function applyEvent(event: LiveSessionEvent & { rev?: number }) {
       };
     });
   } else {
+    const removedActiveSession = state.activeId === event.sessionId;
     setState((prev) => {
       const { [event.sessionId]: _removed, ...full } = prev.full;
       return {
@@ -86,7 +87,7 @@ function applyEvent(event: LiveSessionEvent & { rev?: number }) {
         activeId: prev.activeId === event.sessionId ? null : prev.activeId,
       };
     });
-    if (state.activeId === null) {
+    if (removedActiveSession) {
       try { localStorage.removeItem(ACTIVE_KEY); } catch {}
     }
   }
