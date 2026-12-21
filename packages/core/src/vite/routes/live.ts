@@ -7,12 +7,12 @@ import {
   type LiveSessionEvent,
   type LiveSessionSnapshot,
   LIVE_SESSION_STATUSES,
+  LIVE_SESSION_EVENT,
 } from '../../live/types.ts';
 import { isLoopbackRequest, validateMutationRequest } from '../../http/request-guard.ts';
 import { SLIDE_ID_RE } from '../../editing/slide-ops.ts';
 import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts';
 
-const EVENT_NAME = 'open-slide:live-session';
 const BODY_LIMIT = 64 * 1024;
 const SESSION_ID_RE = /^live-[a-f0-9]{24}$/;
 
@@ -26,7 +26,7 @@ function createBroadcast(ws: ConnectionSource): (event: LiveSessionEvent & { rev
     socket.on('close', () => sockets.delete(socket));
   });
   return (event) => {
-    const frame = JSON.stringify({ type: 'custom', event: EVENT_NAME, data: event });
+    const frame = JSON.stringify({ type: 'custom', event: LIVE_SESSION_EVENT, data: event });
     for (const socket of sockets) {
       if (socket.readyState === socket.OPEN) socket.send(frame);
     }
