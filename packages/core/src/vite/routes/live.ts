@@ -119,6 +119,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         sseClients.delete(client);
         continue;
       }
+      client.write(frame);
       // A false return only means the writable buffer is full. Keep the
       // connection alive and let the bounded buffer check/heartbeat evict it
       // if the consumer remains slow.
