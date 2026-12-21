@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http';
 import type { ViteDevServer } from 'vite';
 import { WebSocket, WebSocketServer } from 'ws';
 import path from 'node:path';
@@ -67,17 +68,25 @@ function parsePatch(raw: unknown): LiveSessionPatch | null {
   return patch as LiveSessionPatch;
 }
 
-export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext): () => Promise<void> {
+export type LiveSessionTransport = { close: () => Promise<void>; publishAgentEvent: (event: unknown) => void };
+
+export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext): LiveSessionTransport {
   const store: LiveSessionStore = createLiveSessionStore({
     file: path.join(ctx.userCwd, 'node_modules', '.open-slide', 'live-sessions.json'),
   });
   const websocketServer = new WebSocketServer({ noServer: true, maxPayload: BODY_LIMIT });
   const sockets = new Set<WebSocket>();
+  const sseClients = new Set<ServerResponse>();
   const broadcast = (event: LiveSessionEvent & { rev: number }) => {
     const frame = JSON.stringify({ type: 'session.event', event: LIVE_SESSION_EVENT, data: event });
     for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(frame);
   };
   store.subscribe((event) => broadcast(event));
+  const publishAgentEvent = (event: unknown) => {
+    const payload = JSON.stringify({ type: 'agent.event', data: event });
+    for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(payload);
+    for (const client of sseClients) client.write('event: open-slide:live-ai\\ndata: ' + payload + '\\n\\n');
+  };
 
   // Dedicated RFC 6455 endpoint, separate from Vite's HMR socket.
   const onUpgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
@@ -113,6 +122,8 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     closed ??= (async () => {
       server.httpServer?.off('upgrade', onUpgrade);
       for (const client of sockets) client.close(1001, 'server shutting down');
+      for (const client of sseClients) client.end();
+      sseClients.clear();
       await new Promise<void>((resolve) => websocketServer.close(() => resolve()));
       await store.close();
     })();
@@ -136,9 +147,10 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         res.setHeader('connection', 'keep-alive');
         res.flushHeaders?.();
         res.write('event: snapshot\ndata: ' + JSON.stringify({ sessions: store.list(), rev: store.rev() }) + '\n\n');
+        sseClients.add(res);
         const unsubscribe = store.subscribe((event) => res.write('id: ' + event.rev + '\nevent: ' + LIVE_SESSION_EVENT + '\ndata: ' + JSON.stringify(event) + '\n\n'));
         const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 20_000);
-        res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
+        res.on('close', () => { clearInterval(heartbeat); unsubscribe(); sseClients.delete(res); });
         return;
       }
 
@@ -201,5 +213,5 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     }
   });
 
-  return close;
+  return { close, publishAgentEvent };
 }
