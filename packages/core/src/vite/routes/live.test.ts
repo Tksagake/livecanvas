@@ -191,5 +191,34 @@ describe('LiveCanvas HTTP and realtime transport', () => {
 
     controller.abort();
     await reader.cancel().catch(() => {});
+
+    const replayController = new AbortController();
+    const replayResponse = await fetch(`${server.base}/__live/events`, {
+      headers: { 'last-event-id': '0' },
+      signal: replayController.signal,
+    });
+    const replayReader = replayResponse.body!.getReader();
+    await replayReader.read(); // initial comment
+    const replay = await replayReader.read();
+    const replayFrame = new TextDecoder().decode(replay.value);
+    expect(replayFrame).toContain('id: 1');
+    expect(replayFrame).toContain('event: open-slide:live-ai');
+    expect(replayFrame).toContain('"text":"Hello"');
+    replayController.abort();
+    await replayReader.cancel().catch(() => {});
+
+    const resetController = new AbortController();
+    const resetResponse = await fetch(`${server.base}/__live/events`, {
+      headers: { 'last-event-id': '99' },
+      signal: resetController.signal,
+    });
+    const resetReader = resetResponse.body!.getReader();
+    await resetReader.read(); // initial comment
+    const reset = await resetReader.read();
+    const resetFrame = new TextDecoder().decode(reset.value);
+    expect(resetFrame).toContain('event: open-slide:live-ai-reset');
+    expect(resetFrame).toContain('"reason":"replay-window-exceeded"');
+    resetController.abort();
+    await resetReader.cancel().catch(() => {});
   });
 });
