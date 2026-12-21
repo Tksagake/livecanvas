@@ -49,6 +49,119 @@ async function request<T>(apiKey: string, endpoint: string, init?: RequestInit):
   return response.json() as Promise<T>;
 }
 
+type StreamedChatResult = {
+  message: { content: string | null; tool_calls: ToolCall[] };
+  usage?: { cost?: number };
+};
+
+async function streamChatCompletion(
+  apiKey: string,
+  body: Record<string, unknown>,
+  opts: ProviderRunOptions,
+  step: number,
+): Promise<StreamedChatResult> {
+  const headers = new Headers({
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'HTTP-Referer': 'http://localhost:5173',
+    'X-Title': 'LiveCanvas',
+  });
+  const response = await fetch(`${API}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...body, stream: true, stream_options: { include_usage: true } }),
+    signal: opts.signal,
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { error?: { message?: string } };
+    throw new Error(error.error?.message || `OpenRouter streaming request failed (${response.status}).`);
+  }
+  if (!response.body) throw new Error('OpenRouter returned no streaming response body.');
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let textStarted = false;
+  const textId = `openrouter-text-${Date.now()}-${step}`;
+  const toolCalls = new Map<number, { id: string; function: { name: string; arguments: string } }>();
+  let usage: { cost?: number } | undefined;
+  let done = false;
+
+  const consume = (line: string) => {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') {
+      if (data === '[DONE]') done = true;
+      return;
+    }
+    let chunk: {
+      choices?: Array<{
+        delta?: {
+          content?: string | Array<{ type?: string; text?: string }>;
+          tool_calls?: Array<{
+            index?: number;
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
+      usage?: { cost?: number };
+    };
+    try { chunk = JSON.parse(data); } catch { return; }
+    if (chunk.usage) usage = chunk.usage;
+    const delta = chunk.choices?.[0]?.delta;
+    const deltaContent = typeof delta?.content === 'string'
+      ? delta.content
+      : Array.isArray(delta?.content)
+        ? delta.content.map((part) => part.text ?? '').join('')
+        : '';
+    if (deltaContent) {
+      if (!textStarted) {
+        opts.emit({ type: 'text-start', id: textId });
+        textStarted = true;
+      }
+      content += deltaContent;
+      opts.emit({ type: 'text-delta', id: textId, text: deltaContent });
+    }
+    for (const partial of delta?.tool_calls ?? []) {
+      const index = partial.index ?? toolCalls.size;
+      const existing = toolCalls.get(index) ?? {
+        id: partial.id ?? `openrouter-tool-${step}-${index}`,
+        function: { name: '', arguments: '' },
+      };
+      if (partial.id) existing.id = partial.id;
+      if (partial.function?.name) existing.function.name += partial.function.name;
+      if (partial.function?.arguments) existing.function.arguments += partial.function.arguments;
+      toolCalls.set(index, existing);
+    }
+  };
+
+  try {
+    while (!done) {
+      const { value, done: streamDone } = await reader.read();
+      if (streamDone) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) consume(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) consume(buffer);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (textStarted) opts.emit({ type: 'text-end', id: textId, text: content });
+  return {
+    message: {
+      content: content || null,
+      tool_calls: [...toolCalls.values()],
+    },
+    usage,
+  };
+}
+
 async function availableModels(cwd?: string): Promise<AgentModelOption[]> {
   const fallback = [{ id: 'openrouter/free', label: 'OpenRouter Free Router', efforts: [] }];
   if (!cwd) return fallback;
@@ -225,35 +338,18 @@ export function createOpenRouterProvider(): AgentProvider {
       const started = Date.now();
 
       for (let step = 0; step < 16 && !opts.signal.aborted; step++) {
-        const result = await request<{
-          choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string }>;
-          usage?: { cost?: number };
-        }>(apiKey, '/chat/completions', {
-          method: 'POST',
-          signal: opts.signal,
-          body: JSON.stringify({
-            model,
-            messages,
-            tools,
-            tool_choice: 'auto',
-            parallel_tool_calls: false,
-          }),
-        });
-        const message = result.choices?.[0]?.message;
-        if (!message) throw new Error('OpenRouter returned an empty assistant response.');
-        const calls = message.tool_calls ?? [];
-        messages.push({ role: 'assistant', content: message.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
+        const result = await streamChatCompletion(apiKey, {
+          model,
+          messages,
+          tools,
+          tool_choice: 'auto',
+          parallel_tool_calls: false,
+        }, opts, step);
+        const message = result.message;
+        const calls = message.tool_calls;
+        messages.push({ role: 'assistant', content: message.content, ...(calls.length ? { tool_calls: calls } : {}) });
 
-        if (!calls.length) {
-          const output = message.content ?? '';
-          if (output) {
-            const id = `openrouter-text-${Date.now()}-${step}`;
-            opts.emit({ type: 'text-start', id });
-            opts.emit({ type: 'text-delta', id, text: output });
-            opts.emit({ type: 'text-end', id, text: output });
-          }
-          break;
-        }
+        if (!calls.length) break;
 
         for (const call of calls) {
           const id = call.id || `openrouter-tool-${step}`;

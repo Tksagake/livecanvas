@@ -181,7 +181,11 @@ class ClosingError extends Error {}
 
 // Returns what must finish before the server is gone, since a debounced
 // session save nobody waits for is cut off when the process exits.
-export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () => Promise<void> {
+export function registerAgentRoutes(
+  server: ViteDevServer,
+  ctx: ApiContext,
+  onLiveAgentEvent?: (event: AgentStreamEvent) => void,
+): () => Promise<void> {
   const providers = createProviders();
   const store = createSessionStore({
     file: path.join(ctx.userCwd, 'node_modules', '.open-slide', 'agent-sessions.json'),
@@ -198,7 +202,10 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
       renamePlaceholderDeck(server, ctx, store, broadcast, () => closed !== null, turn),
   });
 
-  store.subscribe(broadcast);
+  store.subscribe((event) => {
+    broadcast(event);
+    onLiveAgentEvent?.(event);
+  });
   const close = () => {
     closed ??= (async () => {
       // A turn that ignores its abort must not keep the server from closing.

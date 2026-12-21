@@ -38,9 +38,21 @@ type GeminiInteraction = {
   status?: string;
 };
 
+type GeminiStreamEvent = {
+  event_type?: string;
+  interaction?: GeminiInteraction;
+  step?: GeminiStep;
+  delta?: {
+    type?: string;
+    text?: string;
+    arguments?: string;
+    content?: { type?: string; text?: string };
+  };
+};
+
 type GeminiClient = {
   interactions: {
-    create: (args: Record<string, unknown>) => Promise<GeminiInteraction>;
+    create: (args: Record<string, unknown>) => Promise<GeminiInteraction | AsyncIterable<GeminiStreamEvent>>;
   };
   models: {
     list: () => Promise<AsyncIterable<{
@@ -68,6 +80,111 @@ async function loadClient(cwd: string): Promise<{ client: GeminiClient; apiKey: 
     throw new Error('Gemini SDK is not installed. Install it from the Gemini connection card.');
   }
   return { client: new sdk.GoogleGenAI({ apiKey }), apiKey };
+}
+
+function isAsyncIterable<T>(value: unknown): value is AsyncIterable<T> {
+  return !!value && typeof value === 'object' && Symbol.asyncIterator in value;
+}
+
+async function streamGeminiInteraction(
+  client: GeminiClient,
+  request: Record<string, unknown>,
+  opts: ProviderRunOptions,
+  stepIndex: number,
+): Promise<GeminiInteraction> {
+  const result = await client.interactions.create({ ...request, stream: true });
+  if (!isAsyncIterable<GeminiStreamEvent>(result)) {
+    const output = result.output_text
+      || (result.steps ?? []).filter((item) => item.type === 'text').map((item) => item.text ?? '').join('');
+    if (output) {
+      const id = `gemini-text-${Date.now()}-${stepIndex}`;
+      opts.emit({ type: 'text-start', id });
+      opts.emit({ type: 'text-delta', id, text: output });
+      opts.emit({ type: 'text-end', id, text: output });
+    }
+    return result;
+  }
+
+  let interactionId = `gemini-stream-${Date.now()}-${stepIndex}`;
+  let streamedText = '';
+  let textStarted = false;
+  const textId = `gemini-text-${Date.now()}-${stepIndex}`;
+  const steps = new Map<string, GeminiStep>();
+  const argumentDeltas = new Map<string, string>();
+  let completed: GeminiInteraction | undefined;
+
+  for await (const event of result) {
+    if (opts.signal.aborted) break;
+    if (event.event_type === 'interaction.created' && event.interaction?.id) {
+      interactionId = event.interaction.id;
+    }
+    if (event.event_type === 'step.start' && event.step) {
+      const step = event.step;
+      const id = step.id || `gemini-step-${steps.size}`;
+      steps.set(id, { ...step, id });
+    }
+    if (event.event_type === 'step.delta' && event.delta) {
+      const delta = event.delta;
+      if (delta.type === 'text' && delta.text) {
+        if (!textStarted) {
+          opts.emit({ type: 'text-start', id: textId });
+          textStarted = true;
+        }
+        streamedText += delta.text;
+        opts.emit({ type: 'text-delta', id: textId, text: delta.text });
+      } else if ((delta.type === 'arguments_delta' || delta.type === 'arguments') && delta.arguments) {
+        const activeFunction = [...steps.values()].reverse().find((item) => item.type === 'function_call');
+        if (activeFunction) {
+          argumentDeltas.set(activeFunction.id, (argumentDeltas.get(activeFunction.id) ?? '') + delta.arguments);
+        }
+      } else if (delta.type === 'text' && delta.content?.text) {
+        if (!textStarted) {
+          opts.emit({ type: 'text-start', id: textId });
+          textStarted = true;
+        }
+        streamedText += delta.content.text;
+        opts.emit({ type: 'text-delta', id: textId, text: delta.content.text });
+      }
+    }
+    if (event.event_type === 'step.stop' && event.step) {
+      const step = event.step;
+      const id = step.id || `gemini-step-${steps.size}`;
+      steps.set(id, { ...(steps.get(id) ?? {} as GeminiStep), ...step, id });
+    }
+    if (event.event_type === 'interaction.completed' && event.interaction) {
+      completed = event.interaction;
+    }
+  }
+
+  if (textStarted) opts.emit({ type: 'text-end', id: textId, text: streamedText });
+  if (opts.signal.aborted) {
+    return { id: interactionId, output_text: streamedText, steps: [] };
+  }
+  const assembledSteps = [...steps.values()].map((step) => {
+    const rawArguments = argumentDeltas.get(step.id);
+    if (!rawArguments || step.type !== 'function_call') return step;
+    try { return { ...step, arguments: JSON.parse(rawArguments) as Record<string, unknown> }; }
+    catch { return { ...step, arguments: {} }; }
+  });
+  const final = completed ?? {
+    id: interactionId,
+    output_text: streamedText,
+    steps: assembledSteps,
+  };
+  if (final.steps?.length) {
+    const knownIds = new Set(final.steps.map((step) => step.id));
+    final.steps = [...final.steps, ...assembledSteps.filter((step) => !knownIds.has(step.id))];
+  } else {
+    final.steps = assembledSteps;
+  }
+  if (!final.output_text) final.output_text = streamedText;
+  if (!streamedText && final.output_text) {
+    const id = `gemini-text-${Date.now()}-${stepIndex}`;
+    opts.emit({ type: 'text-start', id });
+    opts.emit({ type: 'text-delta', id, text: final.output_text });
+    opts.emit({ type: 'text-end', id, text: final.output_text });
+  }
+  return final;
 }
 
 async function availableModels(cwd?: string): Promise<AgentModelOption[]> {
@@ -196,22 +313,12 @@ export function createGeminiProvider(): AgentProvider {
         if (thinkingLevel) request.generation_config = { thinking_level: thinkingLevel };
         if (previousInteractionId) request.previous_interaction_id = previousInteractionId;
 
-        interaction = await client.interactions.create(request);
+        interaction = await streamGeminiInteraction(client, request, opts, stepIndex);
         previousInteractionId = interaction.id;
         opts.emit({ type: 'session-id', id: interaction.id });
 
         const calls = (interaction.steps ?? []).filter((item) => item.type === 'function_call');
-        if (!calls.length) {
-          const output = interaction.output_text
-            || (interaction.steps ?? []).filter((item) => item.type === 'text').map((item) => item.text ?? item.content?.map((part) => part.text ?? '').join('') ?? '').join('');
-          if (output) {
-            const id = `gemini-text-${Date.now()}-${stepIndex}`;
-            opts.emit({ type: 'text-start', id });
-            opts.emit({ type: 'text-delta', id, text: output });
-            opts.emit({ type: 'text-end', id, text: output });
-          }
-          break;
-        }
+        if (!calls.length) break;
 
         const results: Array<Record<string, unknown>> = [];
         for (const call of calls) {

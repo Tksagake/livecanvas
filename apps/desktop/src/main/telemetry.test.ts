@@ -1,4 +1,5 @@
 import { gunzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
@@ -230,7 +231,7 @@ describe('error scrubbing', () => {
   it('keeps frames in the app and drops the location of any other frame', async () => {
     const { scrubError } = await import('./telemetry');
     const error = new Error('boom');
-    const app = 'file:///Applications/Open%20Slide.app/Contents/Resources/app.asar';
+    const app = pathToFileURL('/Applications/Open Slide.app/Contents/Resources/app.asar').href;
     error.stack = [
       'Error: boom',
       `    at render (${app}/out/renderer/assets/index.js:1:20)`,

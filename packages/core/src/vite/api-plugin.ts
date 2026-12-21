@@ -5,6 +5,7 @@ import { registerCommentRoutes } from './routes/comments.ts';
 import { type ApiPluginOptions, makeContext } from './routes/context.ts';
 import { registerEditRoutes } from './routes/edit.ts';
 import { registerFolderRoutes } from './routes/folders.ts';
+import { registerLiveSessionRoutes } from './routes/live.ts';
 import { registerGfontsRoutes } from './routes/gfonts.ts';
 import { registerRestartRoutes } from './routes/restart.ts';
 import { registerSlideRoutes } from './routes/slides.ts';
@@ -37,10 +38,12 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
       registerFolderRoutes(server, ctx);
       registerUpdateRoutes(server, ctx);
       registerRestartRoutes(server);
-      const closeAgent = registerAgentRoutes(server, ctx);
-      running = closeAgent;
+      const liveTransport = registerLiveSessionRoutes(server, ctx);
+      const closeAgent = registerAgentRoutes(server, ctx, liveTransport.publishAgentEvent);
+      const closeAll = async () => { await Promise.all([closeAgent(), liveTransport.close()]); };
+      running = closeAll;
       for (const environment of Object.values(server.environments)) {
-        agents.set(environment, closeAgent);
+        agents.set(environment, closeAll);
       }
     },
     // Vite waits for this while it closes the server.
