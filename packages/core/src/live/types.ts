@@ -23,7 +23,7 @@ export type LiveDeckSession = {
 export type LiveDeckSessionSummary = Omit<LiveDeckSession, 'frozenSlides'>;
 
 export type LiveSessionEvent =
-  | { type: 'session'; session: LiveDeckSessionSummary }
+  | { type: 'session'; session: LiveDeckSession }
   | { type: 'session-removed'; sessionId: string };
 
 export type LiveSessionSnapshot<T> = T & { rev: number };
