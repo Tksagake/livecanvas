@@ -133,18 +133,20 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     client.send(JSON.stringify({ type: 'session.list', requestId: 'list-1' }));
     await firstFrame;
 
+    const eventFramePromise = once(client, 'message');
     const createdResponse = await fetch(`${server.base}/__live/sessions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ title: 'Realtime deck' }),
     });
     const created = await createdResponse.json() as { id: string };
-    const eventFrame = await once(client, 'message');
+    const eventFrame = await eventFramePromise;
     const payload = JSON.parse(String(eventFrame[0])) as { type: string; data: { session: { frozenSlides: Record<string, boolean> }; rev: number } };
     expect(payload.type).toBe('session.event');
     expect(payload.data).toMatchObject({ rev: 1, session: { id: created.id, frozenSlides: {} } });
+    const closed = once(client, 'close');
     client.close();
-    await once(client, 'close');
+    await closed;
   });
 
   it('fans incremental agent events out over SSE', async () => {
