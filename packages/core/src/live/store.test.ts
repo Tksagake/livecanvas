@@ -35,6 +35,7 @@ describe('createLiveSessionStore', () => {
     expect(store.list()).toHaveLength(1);
     expect(events.map((event) => event.type)).toEqual(['session']);
     expect(events[0].rev).toBe(1);
+    expect(events[0]).toMatchObject({ type: 'session', session: { frozenSlides: {} } });
     expect(store.rev()).toBe(1);
   });
 
@@ -66,7 +67,7 @@ describe('createLiveSessionStore', () => {
     store.update(session.id, { status: 'live', activeSlideId: 'intro', frozenSlides: { intro: true } });
     await store.flush();
 
-    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ version: 1 });
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ version: 2, revision: 2 });
 
     const recovered = createLiveSessionStore({ file });
     expect(recovered.get(session.id)).toMatchObject({
@@ -107,5 +108,38 @@ describe('createLiveSessionStore', () => {
     store.update(session.id, { title: 'After close' });
     await store.flush();
     expect(createLiveSessionStore({ file }).get(session.id)?.title).toBe('Untitled Live Deck');
+  });
+});
+
+
+describe('session revision recovery', () => {
+  it('restores the event revision after restarting the store', async () => {
+    const file = path.join(dir, 'revisioned-sessions.json');
+    const first = createLiveSessionStore({ file });
+    const session = first.create();
+    first.update(session.id, { frozenSlides: { opening: true } });
+    await first.flush();
+    const previousRevision = first.rev();
+    const recovered = createLiveSessionStore({ file });
+    expect(recovered.rev()).toBe(previousRevision);
+    recovered.update(session.id, { aiPaused: true });
+    expect(recovered.rev()).toBe(previousRevision + 1);
+    expect(recovered.get(session.id)?.frozenSlides).toEqual({ opening: true });
+  });
+
+  it('preserves and rejects malformed persisted data instead of silently starting empty', async () => {
+    const file = path.join(dir, 'corrupt-sessions.json');
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(file, '{not-json', 'utf8');
+    expect(() => createLiveSessionStore({ file })).toThrow(/original file was preserved/);
+    expect(await readFile(file, 'utf8')).toBe('{not-json');
+  });
+
+  it('returns defensive copies so callers cannot mutate stored freeze state', () => {
+    const store = createLiveSessionStore({ file: null });
+    const session = store.create();
+    const external = store.get(session.id)!;
+    external.frozenSlides.opening = true;
+    expect(store.get(session.id)?.frozenSlides).toEqual({});
   });
 });
