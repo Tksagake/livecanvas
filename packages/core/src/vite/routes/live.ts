@@ -112,9 +112,10 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
           const patch = parsePatch(message.patch);
           if (!patch) { client.send(JSON.stringify({ type: 'session.error', code: 'invalid_patch' })); return; }
           if (!store.get(message.sessionId)) { client.send(JSON.stringify({ type: 'session.error', code: 'not_found', sessionId: message.sessionId })); return; }
-          store.update(message.sessionId, patch);
+          const updated = store.update(message.sessionId, patch);
+          client.send(JSON.stringify({ type: 'session.updated', requestId: message.requestId ?? null, session: updated, rev: store.rev() }));
         }
-      } catch { client.send(JSON.stringify({ type: 'session.error', code: 'invalid_message' })); }
+      } catch { client.send(JSON.stringify({ type: 'session.error', requestId: null, code: 'invalid_message' })); }
     });
   });
   let closed: Promise<void> | null = null;
