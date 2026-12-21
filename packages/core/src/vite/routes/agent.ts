@@ -37,6 +37,7 @@ import { createAgentBroadcast } from './agent-events.ts';
 import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts';
 import { detectPackageManager } from './update.ts';
 
+// POST   /__agent/gemini-key                  { apiKey } → { ok }
 // GET    /__agent/status                      → AgentStatus
 // POST   /__agent/install                     { provider } → { ok }
 // GET    /__agent/sessions                    → { sessions: AgentSessionSummary[], rev }
@@ -79,7 +80,7 @@ function parseContext(raw: unknown): AgentTurnContext | undefined {
   return ctx;
 }
 
-const MODEL_RE = /^[\w.:[\]-]{1,80}$/;
+const MODEL_RE = /^[\w./:[\]-]{1,160}$/;
 
 function parseModel(raw: unknown): string | null {
   return typeof raw === 'string' && MODEL_RE.test(raw) ? raw : null;
@@ -240,15 +241,42 @@ export function registerAgentRoutes(server: ViteDevServer, ctx: ApiContext): () 
       if (!enabled) return json(res, 404, { error: 'agent panel disabled' });
       if (method !== 'GET') assertOpen();
 
+      if (method === 'POST' && url.pathname === '/openrouter-key') {
+        const guard = validateMutationRequest(req, { requireJsonBody: true });
+        if (!guard.ok) return json(res, guard.status, { error: guard.error });
+        const body = (await readBody(req, AGENT_BODY_LIMIT)) as { apiKey?: unknown };
+        assertOpen();
+        if (typeof body.apiKey !== 'string' || !/^sk-or-v1-[A-Za-z0-9_-]{30,}$/.test(body.apiKey.trim())) {
+          return json(res, 400, { error: 'Enter a valid OpenRouter API key.' });
+        }
+        const directory = path.join(ctx.userCwd, 'node_modules', '.open-slide');
+        await fs.mkdir(directory, { recursive: true });
+        await fs.writeFile(path.join(directory, 'openrouter-api-key'), body.apiKey.trim(), { encoding: 'utf8', mode: 0o600 });
+        return json(res, 200, { ok: true });
+      }
+      if (method === 'POST' && url.pathname === '/gemini-key') {
+        const guard = validateMutationRequest(req, { requireJsonBody: true });
+        if (!guard.ok) return json(res, guard.status, { error: guard.error });
+        const body = (await readBody(req, AGENT_BODY_LIMIT)) as { apiKey?: unknown };
+        assertOpen();
+        if (typeof body.apiKey !== 'string' || !/^(?:AIza[\w-]{20,}|AQ\.[A-Za-z0-9_-]{20,})$/.test(body.apiKey.trim())) {
+          return json(res, 400, { error: 'Enter a valid Google AI Studio API key.' });
+        }
+        const directory = path.join(ctx.userCwd, 'node_modules', '.open-slide');
+        await fs.mkdir(directory, { recursive: true });
+        await fs.writeFile(path.join(directory, 'gemini-api-key'), body.apiKey.trim(), { encoding: 'utf8', mode: 0o600 });
+        return json(res, 200, { ok: true });
+      }
       if (method === 'POST' && url.pathname === '/install') {
         const guard = validateMutationRequest(req, { requireJsonBody: true });
         if (!guard.ok) return json(res, guard.status, { error: guard.error });
         const body = (await readBody(req, AGENT_BODY_LIMIT)) as { provider?: unknown };
         assertOpen();
         if (!isAgentProviderId(body.provider)) return json(res, 400, { error: 'invalid provider' });
+        if (body.provider === 'openrouter') return json(res, 400, { error: 'OpenRouter is built in; add its API key in the connection settings.' });
         const provider = providers[body.provider];
         const pm = await detectPackageManager(ctx.userCwd);
-        const pkg = provider.sdkPackage;
+        const pkg = body.provider === 'gemini' ? '@google/genai@latest' : provider.sdkPackage;
         let install = installsInFlight.get(pkg);
         if (!install) {
           install = installSdk(pm, pkg, ctx.userCwd).finally(() => installsInFlight.delete(pkg));

@@ -49,7 +49,7 @@ export interface AgentProvider {
   cliCommand: string;
   askInstruction: string;
   canRewind: boolean;
-  models(): Promise<AgentModelOption[]>;
+  models(cwd?: string): Promise<AgentModelOption[]>;
   run(opts: ProviderRunOptions): Promise<void>;
 }
 
