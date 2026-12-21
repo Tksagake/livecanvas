@@ -83,7 +83,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const onUpgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     if (pathname !== '/__live/ws') return;
-    if (!isLoopbackRequest(req)) { socket.write('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n'); socket.destroy(); return; }
+    if (!isLoopbackRequest(req)) { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
     websocketServer.handleUpgrade(req, socket, head, (client) => websocketServer.emit('connection', client, req));
   };
   server.httpServer?.on('upgrade', onUpgrade);
@@ -135,9 +135,9 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         res.setHeader('cache-control', 'no-cache, no-transform');
         res.setHeader('connection', 'keep-alive');
         res.flushHeaders?.();
-        res.write('event: snapshot\\ndata: ' + JSON.stringify({ sessions: store.list(), rev: store.rev() }) + '\\n\\n');
-        const unsubscribe = store.subscribe((event) => res.write('id: ' + event.rev + '\\nevent: ' + LIVE_SESSION_EVENT + '\\ndata: ' + JSON.stringify(event) + '\\n\\n'));
-        const heartbeat = setInterval(() => res.write(': keep-alive\\n\\n'), 20_000);
+        res.write('event: snapshot\ndata: ' + JSON.stringify({ sessions: store.list(), rev: store.rev() }) + '\n\n');
+        const unsubscribe = store.subscribe((event) => res.write('id: ' + event.rev + '\nevent: ' + LIVE_SESSION_EVENT + '\ndata: ' + JSON.stringify(event) + '\n\n'));
+        const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), 20_000);
         res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
         return;
       }
