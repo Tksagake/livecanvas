@@ -20,7 +20,6 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
   // A restart reuses this plugin object and configures the new server before
   // closing the old one, so each server's agent is keyed by its environments.
   const agents = new WeakMap<object, () => Promise<void>>();
-  const liveSessions = new WeakMap<object, () => Promise<void>>();
   let running: (() => Promise<void>) | null = null;
   return {
     name: 'open-slide:api',
@@ -45,7 +44,6 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
       running = closeAll;
       for (const environment of Object.values(server.environments)) {
         agents.set(environment, closeAll);
-        liveSessions.set(environment, closeLiveSessions);
       }
     },
     // Vite waits for this while it closes the server.
