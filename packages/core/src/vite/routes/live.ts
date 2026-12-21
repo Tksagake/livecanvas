@@ -92,7 +92,8 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const onUpgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
     if (pathname !== '/__live/ws') return;
-    if (!isLoopbackRequest(req)) { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
+    const originGuard = validateMutationRequest(req);
+    if (!isLoopbackRequest(req) || !originGuard.ok) { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
     websocketServer.handleUpgrade(req, socket, head, (client) => websocketServer.emit('connection', client, req));
   };
   server.httpServer?.on('upgrade', onUpgrade);
@@ -142,6 +143,8 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
 
     try {
       if (method === 'GET' && url.pathname === '/events') {
+        const originGuard = validateMutationRequest(req);
+        if (!originGuard.ok) return json(res, originGuard.status, { error: originGuard.error });
         res.statusCode = 200;
         res.setHeader('content-type', 'text/event-stream; charset=utf-8');
         res.setHeader('cache-control', 'no-cache, no-transform');
