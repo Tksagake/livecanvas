@@ -38,9 +38,9 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
       registerFolderRoutes(server, ctx);
       registerUpdateRoutes(server, ctx);
       registerRestartRoutes(server);
-      const closeAgent = registerAgentRoutes(server, ctx);
-      const closeLiveSessions = registerLiveSessionRoutes(server, ctx);
-      const closeAll = async () => { await Promise.all([closeAgent(), closeLiveSessions()]); };
+      const liveTransport = registerLiveSessionRoutes(server, ctx);
+      const closeAgent = registerAgentRoutes(server, ctx, liveTransport.publishAgentEvent);
+      const closeAll = async () => { await Promise.all([closeAgent(), liveTransport.close()]); };
       running = closeAll;
       for (const environment of Object.values(server.environments)) {
         agents.set(environment, closeAll);
