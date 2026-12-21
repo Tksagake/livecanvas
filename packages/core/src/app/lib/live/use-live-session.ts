@@ -215,16 +215,55 @@ function resync() {
   if (state.activeId && !state.full[state.activeId]) void loadLiveSession(state.activeId);
 }
 
+function connectSocket() {
+  if (!streaming || typeof window === 'undefined') return;
+  const url = new URL('/__live/ws', window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  const client = new WebSocket(url);
+  socket = client;
+  client.onopen = () => {
+    if (socket !== client) return;
+    client.send(JSON.stringify({ type: 'session.list' }));
+    resync();
+  };
+  client.onmessage = (message) => {
+    try {
+      const payload = JSON.parse(String(message.data)) as Record<string, unknown>;
+      if (payload.type === 'session.event' && payload.event === LIVE_SESSION_EVENT && payload.data) {
+        receive(payload.data as LiveSessionEvent & { rev?: number });
+      } else if (payload.type === 'session.snapshot' && Array.isArray(payload.sessions)) {
+        setState({ sessions: payload.sessions as LiveDeckSessionSummary[], loaded: true });
+      }
+    } catch { /* A later snapshot repairs malformed or missed state. */ }
+  };
+  client.onclose = () => {
+    if (socket === client) socket = null;
+    if (streaming && reconnectTimer === null) reconnectTimer = setTimeout(() => { reconnectTimer = null; connectSocket(); }, 1000);
+  };
+  client.onerror = () => client.close();
+}
+
 function syncStream(enabled: boolean) {
-  const hot = import.meta.hot;
-  if (!hot || enabled === streaming) return;
+  if (enabled === streaming) return;
   streaming = enabled;
   if (enabled) {
-    hot.on(LIVE_SESSION_EVENT, receive);
-    hot.on('vite:ws:connect', resync);
+    connectSocket();
+    if (typeof EventSource !== 'undefined') {
+      aiEventSource = new EventSource('/__live/events');
+      aiEventSource.addEventListener('open-slide:live-ai', (event) => {
+        try {
+          const payload = JSON.parse((event as MessageEvent).data) as unknown;
+          for (const listener of aiEventListeners) listener(payload);
+        } catch { /* Ignore malformed provider events. */ }
+      });
+    }
   } else {
-    hot.off(LIVE_SESSION_EVENT, receive);
-    hot.off('vite:ws:connect', resync);
+    if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    socket?.close(1000, 'no active Live Deck subscribers');
+    socket = null;
+    aiEventSource?.close();
+    aiEventSource = null;
   }
 }
 
