@@ -157,6 +157,9 @@ async function streamGeminiInteraction(
   }
 
   if (textStarted) opts.emit({ type: 'text-end', id: textId, text: streamedText });
+  if (opts.signal.aborted) {
+    return { id: interactionId, output_text: streamedText, steps: [] };
+  }
   const assembledSteps = [...steps.values()].map((step) => {
     const rawArguments = argumentDeltas.get(step.id);
     if (!rawArguments || step.type !== 'function_call') return step;
