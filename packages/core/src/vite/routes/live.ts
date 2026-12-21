@@ -85,7 +85,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const publishAgentEvent = (event: unknown) => {
     const payload = JSON.stringify({ type: 'agent.event', data: event });
     for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(payload);
-    for (const client of sseClients) client.write('event: open-slide:live-ai\\ndata: ' + payload + '\\n\\n');
+    for (const client of sseClients) client.write('event: open-slide:live-ai\ndata: ' + payload + '\n\n');
   };
 
   // Dedicated RFC 6455 endpoint, separate from Vite's HMR socket.
