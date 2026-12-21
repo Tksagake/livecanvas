@@ -105,12 +105,12 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         if (message.type === 'session.list') { client.send(JSON.stringify({ type: 'session.snapshot', sessions: store.list(), rev: store.rev() })); return; }
         if (message.type === 'session.get' && typeof message.sessionId === 'string') {
           const session = store.get(message.sessionId);
-          client.send(JSON.stringify(session ? { type: 'session.snapshot', session, rev: store.rev() } : { type: 'session.error', code: 'not_found', sessionId: message.sessionId }));
+          client.send(JSON.stringify(session ? { type: 'session.snapshot', session, rev: store.rev() } : { type: 'session.error', requestId: message.requestId ?? null, code: 'not_found', sessionId: message.sessionId }));
           return;
         }
         if (message.type === 'session.update' && typeof message.sessionId === 'string') {
           const patch = parsePatch(message.patch);
-          if (!patch) { client.send(JSON.stringify({ type: 'session.error', code: 'invalid_patch' })); return; }
+          if (!patch) { client.send(JSON.stringify({ type: 'session.error', requestId: message.requestId ?? null, code: 'invalid_patch' })); return; }
           if (!store.get(message.sessionId)) { client.send(JSON.stringify({ type: 'session.error', code: 'not_found', sessionId: message.sessionId })); return; }
           const updated = store.update(message.sessionId, patch);
           client.send(JSON.stringify({ type: 'session.updated', requestId: message.requestId ?? null, session: updated, rev: store.rev() }));
