@@ -1,5 +1,5 @@
-import type { IncomingMessage } from 'node:http';
-import type { WebSocket, WebSocketServer, ViteDevServer } from 'vite';
+import type { ViteDevServer } from 'vite';
+import { WebSocket, WebSocketServer } from 'ws';
 import path from 'node:path';
 import { createLiveSessionStore, type LiveSessionStore } from '../../live/store.ts';
 import {
@@ -16,22 +16,6 @@ import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts
 const BODY_LIMIT = 64 * 1024;
 const SESSION_ID_RE = /^live-[a-f0-9]{24}$/;
 
-type ConnectionSource = Pick<WebSocketServer, 'on'>;
-
-function createBroadcast(ws: ConnectionSource): (event: LiveSessionEvent & { rev: number }) => void {
-  const sockets = new Set<WebSocket>();
-  ws.on('connection', (socket: WebSocket, req: IncomingMessage) => {
-    if (!isLoopbackRequest(req)) return;
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
-  return (event) => {
-    const frame = JSON.stringify({ type: 'custom', event: LIVE_SESSION_EVENT, data: event });
-    for (const socket of sockets) {
-      if (socket.readyState === socket.OPEN) socket.send(frame);
-    }
-  };
-}
 
 type LiveSessionPatch = Partial<Pick<
   LiveDeckSession,
@@ -87,10 +71,51 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const store: LiveSessionStore = createLiveSessionStore({
     file: path.join(ctx.userCwd, 'node_modules', '.open-slide', 'live-sessions.json'),
   });
-  store.subscribe(createBroadcast(server.ws));
+  const websocketServer = new WebSocketServer({ noServer: true, maxPayload: BODY_LIMIT });
+  const sockets = new Set<WebSocket>();
+  const broadcast = (event: LiveSessionEvent & { rev: number }) => {
+    const frame = JSON.stringify({ type: 'session.event', event: LIVE_SESSION_EVENT, data: event });
+    for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(frame);
+  };
+  store.subscribe((event) => broadcast(event));
+
+  // Dedicated RFC 6455 endpoint, separate from Vite's HMR socket.
+  const onUpgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (pathname !== '/__live/ws') return;
+    if (!isLoopbackRequest(req)) { socket.write('HTTP/1.1 403 Forbidden\\r\\nConnection: close\\r\\n\\r\\n'); socket.destroy(); return; }
+    websocketServer.handleUpgrade(req, socket, head, (client) => websocketServer.emit('connection', client, req));
+  };
+  server.httpServer?.on('upgrade', onUpgrade);
+  websocketServer.on('connection', (client) => {
+    sockets.add(client);
+    client.on('close', () => sockets.delete(client));
+    client.on('message', (raw) => {
+      try {
+        const message = JSON.parse(raw.toString()) as Record<string, unknown>;
+        if (message.type === 'session.list') { client.send(JSON.stringify({ type: 'session.snapshot', sessions: store.list(), rev: store.rev() })); return; }
+        if (message.type === 'session.get' && typeof message.sessionId === 'string') {
+          const session = store.get(message.sessionId);
+          client.send(JSON.stringify(session ? { type: 'session.snapshot', session, rev: store.rev() } : { type: 'session.error', code: 'not_found', sessionId: message.sessionId }));
+          return;
+        }
+        if (message.type === 'session.update' && typeof message.sessionId === 'string') {
+          const patch = parsePatch(message.patch);
+          if (!patch) { client.send(JSON.stringify({ type: 'session.error', code: 'invalid_patch' })); return; }
+          if (!store.get(message.sessionId)) { client.send(JSON.stringify({ type: 'session.error', code: 'not_found', sessionId: message.sessionId })); return; }
+          store.update(message.sessionId, patch);
+        }
+      } catch { client.send(JSON.stringify({ type: 'session.error', code: 'invalid_message' })); }
+    });
+  });
   let closed: Promise<void> | null = null;
   const close = () => {
-    closed ??= store.close();
+    closed ??= (async () => {
+      server.httpServer?.off('upgrade', onUpgrade);
+      for (const client of sockets) client.close(1001, 'server shutting down');
+      await new Promise<void>((resolve) => websocketServer.close(() => resolve()));
+      await store.close();
+    })();
     return closed;
   };
   const assertOpen = () => {
@@ -104,6 +129,19 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     if (!isLoopbackRequest(req)) return json(res, 404, { error: 'live sessions are local-only' });
 
     try {
+      if (method === 'GET' && url.pathname === '/events') {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+        res.setHeader('cache-control', 'no-cache, no-transform');
+        res.setHeader('connection', 'keep-alive');
+        res.flushHeaders?.();
+        res.write('event: snapshot\\ndata: ' + JSON.stringify({ sessions: store.list(), rev: store.rev() }) + '\\n\\n');
+        const unsubscribe = store.subscribe((event) => res.write('id: ' + event.rev + '\\nevent: ' + LIVE_SESSION_EVENT + '\\ndata: ' + JSON.stringify(event) + '\\n\\n'));
+        const heartbeat = setInterval(() => res.write(': keep-alive\\n\\n'), 20_000);
+        req.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
+        return;
+      }
+
       if (method === 'GET' && url.pathname === '/sessions') {
         res.setHeader('cache-control', 'no-store');
         return json(res, 200, { sessions: store.list(), rev: store.rev() });
