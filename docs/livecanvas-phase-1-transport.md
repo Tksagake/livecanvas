@@ -28,13 +28,14 @@ Server messages:
 
 - `session.snapshot`: a session or session-list snapshot with its revision.
 - `session.event`: a revisioned session change, carrying `open-slide:live-session` data.
+- `agent.event`: an incremental provider/agent event forwarded from the existing agent runner.
 - `session.error`: a stable error code for invalid messages, patches, or missing sessions.
 
-Session changes are broadcast to connected local clients. The endpoint rejects non-loopback clients, enforces a maximum frame size, and closes connections during server shutdown.
+Session changes are broadcast to connected local clients. The endpoint rejects non-loopback and cross-origin clients, enforces a maximum frame size, and closes connections during server shutdown.
 
 ## SSE: one-way AI/provider event stream
 
-Connect to `GET /__live/events` using the browser EventSource API. The server forwards the existing provider-independent agent event stream as `open-slide:live-ai` events. This includes assistant text deltas, tool lifecycle events, errors, questions and turn results. EventSource reconnects automatically; comment heartbeats keep idle connections alive.
+Connect to `GET /__live/events` using the browser EventSource API. The server forwards the existing provider-independent agent event stream as `open-slide:live-ai` events. The Live Deck client subscribes to this stream for AI progress and to the dedicated WebSocket for session events. This includes assistant text deltas, tool lifecycle events, errors, questions and turn results. EventSource reconnects automatically; comment heartbeats keep idle connections alive.
 
 The bridge is wired at the agent store subscription, so incremental provider events are forwarded as they arrive rather than waiting for a completed response. The browser receives a provider-neutral event envelope and does not need a provider SDK.
 
@@ -46,4 +47,4 @@ Session events include a monotonically increasing store revision. The client loa
 
 ## Security boundary
 
-These routes are development-server-local functionality. HTTP, SSE and WebSocket access is restricted to loopback requests. Do not expose this adapter as a production network service. A production deployment needs an authenticated session transport and explicit origin/identity checks.
+These routes are development-server-local functionality. HTTP, SSE and WebSocket access is restricted to loopback requests; WebSocket upgrades and SSE requests also validate the request origin. Do not expose this adapter as a production network service. A production deployment needs an authenticated session transport and explicit origin/identity checks.
