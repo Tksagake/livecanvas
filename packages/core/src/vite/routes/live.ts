@@ -246,7 +246,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
             clearInterval(heartbeat);
             return;
           }
-          try { res.write(': keep-alive\\n\\n'); }
+          try { res.write(': keep-alive\n\n'); }
           catch {
             res.destroy();
             sseClients.delete(res);
