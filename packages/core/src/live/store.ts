@@ -52,14 +52,15 @@ function readPersisted(file: string): { sessions: LiveDeckSession[]; revision: n
   if ((value.version !== 1 && value.version !== 2) || !Array.isArray(value.sessions)) {
     throw new Error(`LiveCanvas session store has an unsupported format at ${file}; the original file was preserved.`);
   }
-  if (!value.sessions.every(isLiveDeckSession)) {
+  const persistedSessions = value.sessions as unknown[];
+  if (!persistedSessions.every(isLiveDeckSession)) {
     throw new Error(`LiveCanvas session store contains invalid session data at ${file}; the original file was preserved.`);
   }
   const revision = value.version === 2 ? value.revision : 0;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
     throw new Error(`LiveCanvas session store has an invalid revision at ${file}; the original file was preserved.`);
   }
-  return { sessions: value.sessions, revision };
+  return { sessions: persistedSessions as LiveDeckSession[], revision };
 }
 
 export type LiveSessionStore = ReturnType<typeof createLiveSessionStore>;
@@ -102,7 +103,7 @@ export function createLiveSessionStore(opts: { file: string | null }) {
       revision: rev,
       sessions: [...sessions.values()],
     } satisfies PersistedShape);
-    saving = saving.then(() => writeSnapshot(opts.file!, body));
+    saving = saving.catch(() => {}).then(() => writeSnapshot(opts.file!, body));
     return saving;
   };
 
