@@ -64,8 +64,8 @@ export function validateMutationRequest(
   if (!actualOrigin) return { ok: false, status: 403, error: 'invalid origin header' };
 
   const encrypted = 'encrypted' in req.socket && Boolean(req.socket.encrypted);
-  const expectedOrigin = `${encrypted ? 'https' : 'http'}://${host}`.toLowerCase();
-  if (actualOrigin !== expectedOrigin) {
+  const expectedOrigin = normalizedOrigin(`${encrypted ? 'https' : 'http'}://${host}`);
+  if (!expectedOrigin || actualOrigin !== expectedOrigin) {
     return { ok: false, status: 403, error: 'origin mismatch' };
   }
 
