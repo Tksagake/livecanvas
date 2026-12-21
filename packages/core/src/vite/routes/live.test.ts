@@ -100,7 +100,16 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     });
     expect(staleResponse.status).toBe(409);
 
-    const deleteResponse = await fetch(`${server.base}/__live/sessions/${created.id}`, { method: 'DELETE' });
+    const staleDelete = await fetch(`${server.base}/__live/sessions/${created.id}`, {
+      method: 'DELETE',
+      headers: { 'if-match': '1' },
+    });
+    expect(staleDelete.status).toBe(409);
+
+    const deleteResponse = await fetch(`${server.base}/__live/sessions/${created.id}`, {
+      method: 'DELETE',
+      headers: { 'if-match': '2' },
+    });
     expect(deleteResponse.status).toBe(200);
     expect(await deleteResponse.json()).toMatchObject({ ok: true, rev: 3 });
   });
