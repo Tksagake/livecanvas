@@ -5,6 +5,7 @@ import { registerCommentRoutes } from './routes/comments.ts';
 import { type ApiPluginOptions, makeContext } from './routes/context.ts';
 import { registerEditRoutes } from './routes/edit.ts';
 import { registerFolderRoutes } from './routes/folders.ts';
+import { registerLiveSessionRoutes } from './routes/live.ts';
 import { registerGfontsRoutes } from './routes/gfonts.ts';
 import { registerRestartRoutes } from './routes/restart.ts';
 import { registerSlideRoutes } from './routes/slides.ts';
@@ -19,6 +20,7 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
   // A restart reuses this plugin object and configures the new server before
   // closing the old one, so each server's agent is keyed by its environments.
   const agents = new WeakMap<object, () => Promise<void>>();
+  const liveSessions = new WeakMap<object, () => Promise<void>>();
   let running: (() => Promise<void>) | null = null;
   return {
     name: 'open-slide:api',
@@ -38,9 +40,12 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
       registerUpdateRoutes(server, ctx);
       registerRestartRoutes(server);
       const closeAgent = registerAgentRoutes(server, ctx);
-      running = closeAgent;
+      const closeLiveSessions = registerLiveSessionRoutes(server, ctx);
+      const closeAll = async () => { await Promise.all([closeAgent(), closeLiveSessions()]); };
+      running = closeAll;
       for (const environment of Object.values(server.environments)) {
-        agents.set(environment, closeAgent);
+        agents.set(environment, closeAll);
+        liveSessions.set(environment, closeLiveSessions);
       }
     },
     // Vite waits for this while it closes the server.
