@@ -138,7 +138,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         res.write('event: snapshot\\ndata: ' + JSON.stringify({ sessions: store.list(), rev: store.rev() }) + '\\n\\n');
         const unsubscribe = store.subscribe((event) => res.write('id: ' + event.rev + '\\nevent: ' + LIVE_SESSION_EVENT + '\\ndata: ' + JSON.stringify(event) + '\\n\\n'));
         const heartbeat = setInterval(() => res.write(': keep-alive\\n\\n'), 20_000);
-        req.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
+        res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
         return;
       }
 
