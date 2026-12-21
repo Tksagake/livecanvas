@@ -228,7 +228,7 @@ export async function updateLiveSession(
 export async function deleteLiveSession(id: string): Promise<void> {
   const result = await request<{ ok: true; rev: number }>(
     `/__live/sessions/${encodeURIComponent(id)}`,
-    { method: 'DELETE' },
+    { method: 'DELETE', headers: { 'if-match': String(state.rev) } },
   );
   applyEvent({ type: 'session-removed', sessionId: id, rev: result.rev });
 }
