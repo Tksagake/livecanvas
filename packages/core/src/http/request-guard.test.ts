@@ -22,7 +22,7 @@ describe('validateMutationRequest', () => {
     expect(validateMutationRequest(req, { requireJsonBody: true })).toEqual({ ok: true });
   });
 
-  it('accepts forwarded host/proto when origin matches', () => {
+  it('does not trust forwarded host headers to establish a trusted origin', () => {
     const req = makeReq({
       host: '127.0.0.1:5173',
       origin: 'https://slides.example.dev',
@@ -30,7 +30,24 @@ describe('validateMutationRequest', () => {
       'x-forwarded-proto': 'https',
       'content-type': 'application/json; charset=utf-8',
     });
-    expect(validateMutationRequest(req, { requireJsonBody: true })).toEqual({ ok: true });
+    expect(validateMutationRequest(req, { requireJsonBody: true })).toEqual({
+      ok: false,
+      status: 403,
+      error: 'origin mismatch',
+    });
+  });
+
+  it('rejects attacker-controlled DNS names even when the socket is loopback', () => {
+    const req = makeReq({
+      host: 'attacker.example:5173',
+      origin: 'http://attacker.example:5173',
+      'content-type': 'application/json',
+    });
+    expect(validateMutationRequest(req, { requireJsonBody: true })).toEqual({
+      ok: false,
+      status: 403,
+      error: 'host must be a loopback hostname',
+    });
   });
 
   it('rejects non-JSON mutation bodies when required', () => {
@@ -80,6 +97,18 @@ describe('validateMutationRequest', () => {
       ok: false,
       status: 403,
       error: 'origin mismatch',
+    });
+  });
+
+  it('rejects malformed JSON content types', () => {
+    const req = makeReq({
+      host: 'localhost:5173',
+      origin: 'http://localhost:5173',
+      'content-type': 'application/jsonp',
+    });
+    expect(validateMutationRequest(req, { requireJsonBody: true })).toMatchObject({
+      ok: false,
+      status: 415,
     });
   });
 
