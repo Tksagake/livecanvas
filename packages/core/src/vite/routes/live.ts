@@ -18,7 +18,7 @@ import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts
 const BODY_LIMIT = 64 * 1024;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 const MAX_AGENT_EVENT_HISTORY = 500;
-const MAX_AGENT_EVENT_HISTORY_BYTES = 2 * 1024 * 1024;
+const MAX_AGENT_EVENT_HISTORY_BYTES = 512 * 1024;
 const SESSION_ID_RE = /^live-[a-f0-9]{24}$/;
 
 type LiveSessionPatch = Partial<Pick<
