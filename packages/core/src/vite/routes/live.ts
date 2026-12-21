@@ -277,23 +277,24 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
       if (segments[0] === 'sessions' && segments[1]) {
         const id = segments[1];
         if (!SESSION_ID_RE.test(id)) return json(res, 400, { error: 'invalid session id' });
-        const session = store.get(id);
-        if (!session) return json(res, 404, { error: 'session not found' });
 
         if (method === 'GET' && segments.length === 2) {
+          const session = store.get(id);
+          if (!session) return json(res, 404, { error: 'session not found' });
           res.setHeader('cache-control', 'no-store');
           return json(res, 200, { ...session, rev: store.rev() } satisfies LiveSessionSnapshot<LiveDeckSession>);
         }
         if (method === 'PATCH' && segments.length === 2) {
           const guard = validateMutationRequest(req, { requireJsonBody: true });
           if (!guard.ok) return json(res, guard.status, { error: guard.error });
-          const expectedRev = parseExpectedRevision(req);
-          if (expectedRev === 'invalid') return json(res, 400, { error: 'invalid If-Match revision' });
-          if (expectedRev !== null && expectedRev !== store.rev()) return json(res, 409, { error: 'session revision conflict', rev: store.rev() });
           const body = await readBody(req, BODY_LIMIT);
           assertOpen();
           const patch = parsePatch(body);
           if (!patch) return json(res, 400, { error: 'invalid or empty session update' });
+          const expectedRev = parseExpectedRevision(req);
+          if (expectedRev === 'invalid') return json(res, 400, { error: 'invalid If-Match revision' });
+          if (expectedRev !== null && expectedRev !== store.rev()) return json(res, 409, { error: 'session revision conflict', rev: store.rev() });
+          if (!store.get(id)) return json(res, 404, { error: 'session not found' });
           const updated = store.update(id, patch);
           return json(res, 200, { ...updated, rev: store.rev() });
         }
