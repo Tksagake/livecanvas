@@ -33,10 +33,12 @@ function createBroadcast(ws: ConnectionSource): (event: LiveSessionEvent & { rev
   };
 }
 
-function parsePatch(raw: unknown): Partial<Pick<
+type LiveSessionPatch = Partial<Pick<
   LiveDeckSession,
   'title' | 'topic' | 'themeId' | 'status' | 'activeSlideId' | 'aiPaused' | 'listening' | 'frozenSlides'
->> | null {
+>>;
+
+function parsePatch(raw: unknown): LiveSessionPatch | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const body = raw as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
@@ -78,7 +80,7 @@ function parsePatch(raw: unknown): Partial<Pick<
     patch.frozenSlides = frozen;
   }
   if (Object.keys(patch).length === 0) return null;
-  return patch as ReturnType<typeof parsePatch> extends infer T ? Exclude<T, null> : never;
+  return patch as LiveSessionPatch;
 }
 
 export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext): () => Promise<void> {
