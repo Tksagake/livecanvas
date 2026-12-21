@@ -105,7 +105,7 @@ describe('createLiveSessionStore', () => {
     const store = createLiveSessionStore({ file });
     const session = store.create();
     await store.close();
-    store.update(session.id, { title: 'After close' });
+    expect(() => store.update(session.id, { title: 'After close' })).toThrow(/closed/);
     await store.flush();
     expect(createLiveSessionStore({ file }).get(session.id)?.title).toBe('Untitled Live Deck');
   });
