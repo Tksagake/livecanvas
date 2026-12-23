@@ -185,6 +185,7 @@ export function registerAgentRoutes(
   server: ViteDevServer,
   ctx: ApiContext,
   onLiveAgentEvent?: (event: AgentStreamEvent) => void,
+  getSlideDocument?: (slideId: string) => unknown,
 ): () => Promise<void> {
   const providers = createProviders();
   const store = createSessionStore({
@@ -198,6 +199,7 @@ export function registerAgentRoutes(
     writableRoots: [ctx.slidesRoot, ctx.globalAssetsRoot],
     store,
     providers,
+    getSlideDocument,
     onTurnEnd: (turn) =>
       renamePlaceholderDeck(server, ctx, store, broadcast, () => closed !== null, turn),
   });

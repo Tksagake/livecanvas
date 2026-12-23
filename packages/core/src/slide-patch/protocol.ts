@@ -107,6 +107,14 @@ function cloneDocument(document: SlideDocument): SlideDocument {
   };
 }
 
+export function cloneSlideDocument(document: SlideDocument): SlideDocument {
+  return cloneDocument(document);
+}
+
+export function validateSlideDocument(document: unknown): string | null {
+  return validateDocument(document as SlideDocument);
+}
+
 function validateComponent(
   value: unknown,
   ids = new Set<string>(),

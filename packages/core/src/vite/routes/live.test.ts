@@ -241,4 +241,121 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     resetController.abort();
     await resetReader.cancel().catch(() => {});
   });
+
+  it('applies structured slide patches through HTTP, WebSocket, and agent events', async () => {
+    const server = await startLiveServer();
+    servers.push(server);
+    const firstPatch = {
+      protocolVersion: 1 as const,
+      patchId: 'patch-1',
+      baseVersion: 0,
+      actor: 'ai' as const,
+      complete: true,
+      operations: [
+        {
+          id: 'operation-1',
+          kind: 'add' as const,
+          component: { id: 'ai-note', kind: 'text' as const, props: { text: 'Draft' }, owner: 'ai' as const },
+        },
+      ],
+    };
+
+    const initial = await fetch(`${server.base}/__live/slides/deck`);
+    expect(initial.status).toBe(200);
+    expect(await initial.json()).toMatchObject({ slideId: 'deck', document: { version: 0 } });
+
+    const appliedResponse = await fetch(`${server.base}/__live/slides/deck/patches`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ patch: firstPatch }),
+    });
+    expect(appliedResponse.status).toBe(200);
+    expect(await appliedResponse.json()).toMatchObject({
+      duplicate: false,
+      document: { version: 1 },
+      render: { version: 1 },
+    });
+
+    const staleResponse = await fetch(`${server.base}/__live/slides/deck/patches`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ patch: { ...firstPatch, patchId: 'patch-stale' } }),
+    });
+    expect(staleResponse.status).toBe(409);
+
+    const client = new WebSocket(server.wsUrl, { origin: server.base });
+    await once(client, 'open');
+    const snapshotFrame = once(client, 'message');
+    client.send(JSON.stringify({ type: 'slide.get', requestId: 'slide-1', slideId: 'deck' }));
+    const snapshotPayload = JSON.parse(String((await snapshotFrame)[0])) as {
+      type: string;
+      snapshot: { document: { version: number } };
+    };
+    expect(snapshotPayload).toMatchObject({
+      type: 'slide.snapshot',
+      snapshot: { document: { version: 1 } },
+    });
+
+    const webSocketPatchFrame = once(client, 'message');
+    client.send(JSON.stringify({
+      type: 'slide.patch',
+      requestId: 'slide-patch-1',
+      slideId: 'deck',
+      patch: firstPatch,
+    }));
+    const webSocketPatch = JSON.parse(String((await webSocketPatchFrame)[0])) as {
+      type: string;
+      duplicate: boolean;
+      snapshot: { document: { version: number } };
+    };
+    expect(webSocketPatch).toMatchObject({
+      type: 'slide.updated',
+      duplicate: true,
+      snapshot: { document: { version: 1 } },
+    });
+
+    const secondPatch = {
+      ...firstPatch,
+      patchId: 'patch-2',
+      baseVersion: 1,
+      operations: [
+        {
+          id: 'operation-2',
+          kind: 'add' as const,
+          component: { id: 'ai-second', kind: 'text' as const, props: { text: 'Second' }, owner: 'ai' as const },
+        },
+      ],
+    };
+    const slideEventReady = new Promise<void>((resolve) => {
+      const onMessage = (data: unknown) => {
+        const frame = JSON.parse(String(data)) as { type?: string; data?: { type?: string; document?: { version?: number } } };
+        if (frame.type === 'slide.event' && frame.data?.type === 'document' && frame.data.document?.version === 2) {
+          client.off('message', onMessage);
+          resolve();
+        }
+      };
+      client.on('message', onMessage);
+    });
+    server.transport.publishAgentEvent({
+      type: 'slide-patch',
+      sessionId: 'agent-1',
+      slideId: 'deck',
+      patch: secondPatch,
+    });
+    await slideEventReady;
+
+    const current = await fetch(`${server.base}/__live/slides/deck`);
+    expect(await current.json()).toMatchObject({ document: { version: 2 } });
+
+    const undoResponse = await fetch(`${server.base}/__live/slides/deck/undo`, { method: 'POST' });
+    expect(undoResponse.status).toBe(200);
+    expect(await undoResponse.json()).toMatchObject({ document: { version: 1 }, canRedo: true });
+    const redoResponse = await fetch(`${server.base}/__live/slides/deck/redo`, { method: 'POST' });
+    expect(redoResponse.status).toBe(200);
+    expect(await redoResponse.json()).toMatchObject({ document: { version: 2 }, canUndo: true });
+
+    const closed = once(client, 'close');
+    client.close();
+    await closed;
+  });
 });

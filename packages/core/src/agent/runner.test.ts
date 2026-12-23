@@ -32,13 +32,19 @@ function itemOf(store: ReturnType<typeof createSessionStore>, id: string, kind: 
   return item;
 }
 
-function setup(run: AgentProvider['run'], onTurnEnd?: (turn: TurnEnd) => void, canRewind = true) {
+function setup(
+  run: AgentProvider['run'],
+  onTurnEnd?: (turn: TurnEnd) => void,
+  canRewind = true,
+  getSlideDocument?: (slideId: string) => unknown,
+) {
   const store = createSessionStore({ file: null });
   const provider = fakeProvider(run, canRewind);
   const runner = createAgentRunner({
     userCwd: '/ws',
     writableRoots: ['/ws/slides'],
     store,
+    getSlideDocument,
     providers: { claude: provider, codex: provider, gemini: provider, openrouter: provider },
     onTurnEnd,
   });
@@ -79,6 +85,60 @@ describe('createAgentRunner', () => {
     expect(captured[0]?.prompt).toContain('<open-slide-context>');
     expect(captured[0]?.resume).toBeNull();
     expect(runner.isRunning(session.id)).toBe(false);
+  });
+
+  it('passes the structured document reader to providers', async () => {
+    let captured: ProviderRunOptions | undefined;
+    const getSlideDocument = (slideId: string) => ({ slideId, document: { version: 0 } });
+    const { store, runner } = setup(
+      async (opts) => {
+        captured = opts;
+      },
+      undefined,
+      true,
+      getSlideDocument,
+    );
+    const session = store.create('claude', 'deck');
+    await runner.send(session.id, { text: 'read the slide' });
+    await settle();
+
+    expect(captured?.getSlideDocument?.('deck')).toEqual({
+      slideId: 'deck',
+      document: { version: 0 },
+    });
+  });
+
+  it('forwards structured slide patches through the agent event stream', async () => {
+    const events: unknown[] = [];
+    const patch = {
+      protocolVersion: 1 as const,
+      patchId: 'patch-1',
+      baseVersion: 0,
+      actor: 'ai' as const,
+      complete: true,
+      operations: [
+        {
+          id: 'operation-1',
+          kind: 'add' as const,
+          component: { id: 'ai-note', kind: 'text' as const, props: { text: 'Draft' }, owner: 'ai' as const },
+        },
+      ],
+    };
+    const { store, runner } = setup(async (opts) => {
+      opts.emit({ type: 'slide-patch', slideId: 'deck', patch });
+      opts.emit({ type: 'result', durationMs: 1, costUsd: null });
+    });
+    store.subscribe((event) => events.push(event));
+    const session = store.create('claude', 'deck');
+    await runner.send(session.id, { text: 'add a note' });
+    await settle();
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'slide-patch',
+      sessionId: session.id,
+      slideId: 'deck',
+      patch,
+    }));
   });
 
   it('passes the chosen model and effort, then reports the turn end', async () => {

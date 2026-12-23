@@ -1,3 +1,10 @@
+import type {
+  RenderDiff,
+  RenderedSlide,
+  SlideDocument,
+  SlidePatchErrorCode,
+} from '../slide-patch/types.ts';
+
 export const LIVE_SESSION_STATUSES = ['preparing', 'live', 'ended'] as const;
 export const LIVE_SESSION_EVENT = 'open-slide:live-session';
 
@@ -32,3 +39,43 @@ export function liveSessionSummary(session: LiveDeckSession): LiveDeckSessionSum
   const { frozenSlides: _frozenSlides, ...summary } = session;
   return summary;
 }
+
+export const LIVE_SLIDE_EVENT = 'open-slide:live-slide';
+
+export type LiveSlideDocumentSnapshot = {
+  slideId: string;
+  document: SlideDocument;
+  render: RenderedSlide;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Revision of the shared slide-document store, not the document version. */
+  rev: number;
+};
+
+export type LiveSlideDocumentEvent = (
+  | {
+      type: 'document';
+      slideId: string;
+      document: SlideDocument;
+      render: RenderedSlide;
+      diff: RenderDiff;
+      /** Version of the document the diff was generated from. */
+      baseVersion: number | null;
+      canUndo: boolean;
+      canRedo: boolean;
+    }
+  | { type: 'document-removed'; slideId: string }
+) & { rev?: number };
+
+export type LiveSlideDocumentError = {
+  type: 'error';
+  slideId: string;
+  patchId?: string;
+  error: { code: SlidePatchErrorCode | 'revision_conflict' | 'invalid_slide_id'; message: string };
+  rev?: number;
+};
+
+export type LiveSlideClientEvent =
+  | LiveSlideDocumentEvent
+  | LiveSlideDocumentError
+  | { type: 'resync' };

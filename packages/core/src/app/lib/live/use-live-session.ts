@@ -1,12 +1,16 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import {
   LIVE_SESSION_EVENT,
+  LIVE_SLIDE_EVENT,
   liveSessionSummary,
   type LiveDeckSession,
   type LiveDeckSessionSummary,
   type LiveSessionEvent,
   type LiveSessionSnapshot,
+  type LiveSlideClientEvent,
+  type LiveSlideDocumentSnapshot,
 } from '../../../live/types';
+import type { SlidePatch } from '../../../slide-patch/types';
 
 type State = {
   sessions: LiveDeckSessionSummary[];
@@ -39,6 +43,16 @@ let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let aiEventSource: EventSource | null = null;
 const aiEventListeners = new Set<(event: unknown) => void>();
+const slideEventListeners = new Set<(event: LiveSlideClientEvent) => void>();
+
+export function subscribeLiveSlideEvents(listener: (event: LiveSlideClientEvent) => void) {
+  slideEventListeners.add(listener);
+  const release = retainStream();
+  return () => {
+    slideEventListeners.delete(listener);
+    release();
+  };
+}
 
 class LiveRequestError extends Error {
   constructor(message: string, readonly status: number) {
@@ -90,6 +104,35 @@ function json(method: string, body?: unknown, headers?: HeadersInit): RequestIni
       body: JSON.stringify(body),
     }),
   };
+}
+
+export async function loadSlideDocument(slideId: string): Promise<LiveSlideDocumentSnapshot | null> {
+  if (!available) return null;
+  return request<LiveSlideDocumentSnapshot>(`/__live/slides/${encodeURIComponent(slideId)}`);
+}
+
+export async function applySlideDocumentPatch(
+  slideId: string,
+  patch: SlidePatch,
+): Promise<LiveSlideDocumentSnapshot> {
+  return request<LiveSlideDocumentSnapshot>(
+    `/__live/slides/${encodeURIComponent(slideId)}/patches`,
+    json('POST', { patch }),
+  );
+}
+
+export async function undoSlideDocument(slideId: string): Promise<LiveSlideDocumentSnapshot> {
+  return request<LiveSlideDocumentSnapshot>(
+    `/__live/slides/${encodeURIComponent(slideId)}/undo`,
+    { method: 'POST' },
+  );
+}
+
+export async function redoSlideDocument(slideId: string): Promise<LiveSlideDocumentSnapshot> {
+  return request<LiveSlideDocumentSnapshot>(
+    `/__live/slides/${encodeURIComponent(slideId)}/redo`,
+    { method: 'POST' },
+  );
 }
 
 function upsert(list: LiveDeckSessionSummary[], session: LiveDeckSessionSummary) {
@@ -279,6 +322,7 @@ function resync() {
   void loadLiveSessions();
   for (const id of Object.keys(state.full)) void loadLiveSession(id);
   if (state.activeId && !state.full[state.activeId]) void loadLiveSession(state.activeId);
+  for (const listener of slideEventListeners) listener({ type: 'resync' });
 }
 
 function connectSocket() {
@@ -297,7 +341,9 @@ function connectSocket() {
   client.onmessage = (message) => {
     try {
       const payload = JSON.parse(String(message.data)) as Record<string, unknown>;
-      if (payload.type === 'session.event' && payload.event === LIVE_SESSION_EVENT && payload.data) {
+      if (payload.type === 'slide.event' && payload.event === LIVE_SLIDE_EVENT && payload.data) {
+        for (const listener of slideEventListeners) listener(payload.data as LiveSlideClientEvent);
+      } else if (payload.type === 'session.event' && payload.event === LIVE_SESSION_EVENT && payload.data) {
         receive(payload.data as LiveSessionEvent & { rev?: number });
       } else if (payload.type === 'session.snapshot' && typeof payload.rev === 'number' && payload.rev >= state.rev) {
         if (Array.isArray(payload.sessions)) {

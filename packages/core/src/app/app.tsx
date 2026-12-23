@@ -12,6 +12,7 @@ import { HomeShell } from './routes/home-shell';
 import { Presenter } from './routes/presenter';
 import { Preview } from './routes/preview';
 import { Slide } from './routes/slide';
+import { StructuredSlide } from './routes/structured-slide';
 import { ThemeDetailPage, ThemesGalleryPage } from './routes/themes';
 
 export function App() {
@@ -30,6 +31,7 @@ export function App() {
             </Route>
           )}
           <Route path="/s/:slideId" element={<Slide />} />
+          {import.meta.env.DEV && <Route path="/s/:slideId/structured" element={<StructuredSlide />} />}
           <Route path="/s/:slideId/presenter" element={<Presenter />} />
           <Route path="/s/:slideId/embed" element={<Embed />} />
           {import.meta.env.DEV && <Route path="/s/:slideId/preview" element={<Preview />} />}

@@ -1,10 +1,12 @@
-export { SlideHistory } from './history.ts';
+export { SlideHistory, type SlideHistorySnapshot } from './history.ts';
 export {
   applySlidePatch,
+  cloneSlideDocument,
   createSlideDocument,
   jsonEqual,
+  validateSlideDocument,
 } from './protocol.ts';
-export { diffSlideRender, renderSlide } from './renderer.ts';
+export { applyRenderDiff, diffSlideRender, renderSlide } from './renderer.ts';
 export {
   COMPONENT_KINDS,
   CONTENT_OWNERS,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyRenderDiff,
   applySlidePatch,
   type ContentOwner,
   createSlideDocument,
@@ -387,5 +388,47 @@ describe('Slide renderer', () => {
       { type: 'reorder', parentId: 'a', childIds: [] },
       { type: 'reorder', parentId: 'b', childIds: ['a-text', 'b-text'] },
     ]);
+  });
+
+  it('applies diffs to reproduce the next rendered snapshot', () => {
+    const document = createSlideDocument(
+      'deck',
+      group('root', 'presenter', [
+        group('a', 'presenter', [text('a-text')]),
+        group('b', 'presenter', [text('b-text')]),
+      ]),
+    );
+    const added = unwrap(
+      applySlidePatch(
+        document,
+        makePatch(document, [{ id: id('op'), kind: 'add', component: text('c', 'ai') }]),
+      ),
+    );
+    const moved = unwrap(
+      applySlidePatch(
+        added,
+        makePatch(
+          added,
+          [{ id: id('op'), kind: 'reorder', componentId: 'a-text', parentId: 'b', index: 0 }],
+          { actor: 'presenter' },
+        ),
+      ),
+    );
+    const removed = unwrap(
+      applySlidePatch(
+        moved,
+        makePatch(moved, [{ id: id('op'), kind: 'remove', componentId: 'c' }]),
+      ),
+    );
+
+    expect(applyRenderDiff(renderSlide(document), diffSlideRender(document, added))).toEqual(
+      renderSlide(added),
+    );
+    expect(applyRenderDiff(renderSlide(added), diffSlideRender(added, moved))).toEqual(
+      renderSlide(moved),
+    );
+    expect(applyRenderDiff(renderSlide(moved), diffSlideRender(moved, removed))).toEqual(
+      renderSlide(removed),
+    );
   });
 });

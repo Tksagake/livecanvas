@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { SlidePatch } from '../slide-patch/types.ts';
 import {
   type AgentItem,
   type AgentProviderId,
@@ -242,6 +243,12 @@ export function createSessionStore(opts: { file: string | null }) {
     scheduleSave();
   }
 
+  function recordSlidePatch(sessionId: string, slideId: string, patch: SlidePatch): void {
+    const session = require(sessionId);
+    emit({ type: 'slide-patch', sessionId, slideId, patch });
+    touch(session);
+  }
+
   function subscribe(listener: Listener): () => void {
     listeners.add(listener);
     return () => {
@@ -274,6 +281,7 @@ export function createSessionStore(opts: { file: string | null }) {
     updateItem,
     truncateFrom,
     appendDelta,
+    recordSlidePatch,
     subscribe,
     flush,
     close,

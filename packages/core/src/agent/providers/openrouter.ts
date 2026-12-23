@@ -5,6 +5,7 @@ import {
   clipDetail,
   isInsideRoots,
   parseQuestions,
+  slidePatchFromToolArgs,
   type ProviderRunOptions,
 } from '../provider.ts';
 import type { AgentModelOption } from '../types.ts';
@@ -241,6 +242,39 @@ const tools = [
   {
     type: 'function',
     function: {
+      name: 'get_slide_document',
+      description: 'Read the current structured LiveCanvas slide document snapshot, including its version and render tree.',
+      parameters: {
+        type: 'object',
+        properties: { slideId: { type: 'string' } },
+        required: ['slideId'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'apply_slide_patch',
+      description: 'Apply a validated structured SlidePatch to a LiveCanvas slide document. Use add, update, remove, or reorder operations for structured components.',
+      parameters: {
+        type: 'object',
+        properties: {
+          slideId: { type: 'string' },
+          patch: {
+            type: 'object',
+            description: 'SlidePatch with protocolVersion 1, patchId, baseVersion, actor, complete, and operations.',
+            required: ['protocolVersion', 'patchId', 'baseVersion', 'actor', 'complete', 'operations'],
+          },
+        },
+        required: ['slideId', 'patch'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'AskUserQuestion',
       description: 'Ask the user structured questions and wait for their answers before continuing. Use this for required workflow decisions such as selecting a presentation theme.',
       parameters: {
@@ -300,6 +334,16 @@ async function runTool(
     const content = await fs.readFile(file, 'utf8');
     return content.length > 50_000 ? `${content.slice(0, 50_000)}\n[truncated]` : content;
   }
+  if (name === 'get_slide_document') {
+    if (!opts.getSlideDocument) return 'Structured slide documents are not available in this session.';
+    if (typeof args.slideId !== 'string' || !args.slideId) throw new Error('slideId is required.');
+    return JSON.stringify(opts.getSlideDocument(args.slideId)) ?? 'null';
+  }
+  if (name === 'apply_slide_patch') {
+    const { slideId, patch } = slidePatchFromToolArgs(args);
+    opts.emit({ type: 'slide-patch', slideId, patch });
+    return `Submitted SlidePatch ${patch.patchId} for ${slideId}. Validation result will be streamed.`;
+  }
   if (name === 'write_file') {
     const file = safePath(opts.cwd, args.path);
     const allowed = isInsideRoots(opts.cwd, file, opts.writableRoots);
@@ -332,7 +376,7 @@ export function createOpenRouterProvider(): AgentProvider {
       if (!apiKey) throw new Error('OpenRouter API key is missing. Add it in the OpenRouter connection card.');
       const model = opts.model || 'openrouter/free';
       const messages: ChatMessage[] = [
-        { role: 'system', content: `${opts.systemPromptAppend}\n\nYou are the presentation authoring agent inside LiveCanvas. Work directly in the project files. Inspect relevant skills and examples before writing. Use AskUserQuestion for required interactive decisions. Use list_files and read_file to understand the project, then write_file to create or update the deck. Do not claim a file was changed unless write_file succeeded. Do not overwrite unrelated files.` },
+        { role: 'system', content: `${opts.systemPromptAppend}\n\nYou are the presentation authoring agent inside LiveCanvas. Work directly in the project files. Inspect relevant skills and examples before writing. Use AskUserQuestion for required interactive decisions. Use list_files and read_file to understand the project. Use write_file for TSX decks and get_slide_document plus apply_slide_patch for structured SlidePatch documents. Do not claim a file was changed unless write_file succeeded. Do not overwrite unrelated files.` },
         { role: 'user', content: opts.prompt },
       ];
       const started = Date.now();

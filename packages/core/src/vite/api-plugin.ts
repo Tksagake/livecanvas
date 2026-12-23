@@ -39,7 +39,12 @@ export function apiPlugin(opts: ApiPluginOptions): Plugin {
       registerUpdateRoutes(server, ctx);
       registerRestartRoutes(server);
       const liveTransport = registerLiveSessionRoutes(server, ctx);
-      const closeAgent = registerAgentRoutes(server, ctx, liveTransport.publishAgentEvent);
+      const closeAgent = registerAgentRoutes(
+        server,
+        ctx,
+        liveTransport.publishAgentEvent,
+        (slideId) => liveTransport.slideDocuments.ensure(slideId),
+      );
       const closeAll = async () => { await Promise.all([closeAgent(), liveTransport.close()]); };
       running = closeAll;
       for (const environment of Object.values(server.environments)) {

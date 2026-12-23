@@ -5,6 +5,7 @@ import {
   type AgentProvider,
   clipDetail,
   isInsideRoots,
+  slidePatchFromToolArgs,
   type ProviderRunOptions,
 } from '../provider.ts';
 import type { AgentEffort, AgentModelOption } from '../types.ts';
@@ -245,6 +246,35 @@ const declarations = [
     description: 'Create or replace a text file in the project. Only write slide source or project assets needed for the presentation.',
     parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
   },
+  {
+    type: 'function',
+    name: 'get_slide_document',
+    description: 'Read the current structured LiveCanvas slide document snapshot, including its version and render tree.',
+    parameters: {
+      type: 'object',
+      properties: { slideId: { type: 'string' } },
+      required: ['slideId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    type: 'function',
+    name: 'apply_slide_patch',
+    description: 'Apply a validated structured SlidePatch to a LiveCanvas slide document. Use add, update, remove, or reorder operations for structured components.',
+    parameters: {
+      type: 'object',
+      properties: {
+        slideId: { type: 'string' },
+        patch: {
+          type: 'object',
+          description: 'SlidePatch with protocolVersion 1, patchId, baseVersion, actor, complete, and operations.',
+          required: ['protocolVersion', 'patchId', 'baseVersion', 'actor', 'complete', 'operations'],
+        },
+      },
+      required: ['slideId', 'patch'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function runTool(
@@ -261,6 +291,16 @@ async function runTool(
     const file = safePath(opts.cwd, args.path);
     const content = await fs.readFile(file, 'utf8');
     return content.length > 50_000 ? `${content.slice(0, 50_000)}\n[truncated]` : content;
+  }
+  if (name === 'get_slide_document') {
+    if (!opts.getSlideDocument) return 'Structured slide documents are not available in this session.';
+    if (typeof args.slideId !== 'string' || !args.slideId) throw new Error('slideId is required.');
+    return JSON.stringify(opts.getSlideDocument(args.slideId)) ?? 'null';
+  }
+  if (name === 'apply_slide_patch') {
+    const { slideId, patch } = slidePatchFromToolArgs(args);
+    opts.emit({ type: 'slide-patch', slideId, patch });
+    return `Submitted SlidePatch ${patch.patchId} for ${slideId}. Validation result will be streamed.`;
   }
   if (name === 'write_file') {
     const file = safePath(opts.cwd, args.path);
@@ -308,7 +348,7 @@ export function createGeminiProvider(): AgentProvider {
           model,
           input,
           tools: declarations,
-          system_instruction: 'You are the presentation authoring agent inside LiveCanvas. Work directly in the project files. The project uses slides/<deck-id>/index.tsx. Inspect relevant skills and examples before writing. Prefer concise, polished, presentation-ready slides. Use list_files and read_file to understand the project, then write_file to create or update the deck. Do not overwrite unrelated files.',
+          system_instruction: 'You are the presentation authoring agent inside LiveCanvas. Work directly in the project files. The project uses slides/<deck-id>/index.tsx. Inspect relevant skills and examples before writing. Prefer concise, polished, presentation-ready slides. Use list_files and read_file to understand the project. Use write_file for TSX decks and get_slide_document plus apply_slide_patch for structured SlidePatch documents. Do not overwrite unrelated files.',
         };
         if (thinkingLevel) request.generation_config = { thinking_level: thinkingLevel };
         if (previousInteractionId) request.previous_interaction_id = previousInteractionId;

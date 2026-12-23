@@ -1,3 +1,5 @@
+import type { SlidePatch } from '../slide-patch/types.ts';
+
 export const AGENT_PROVIDER_IDS = ['claude', 'codex', 'gemini', 'openrouter'] as const;
 
 export type AgentProviderId = (typeof AGENT_PROVIDER_IDS)[number];
@@ -150,6 +152,14 @@ export type AgentStreamEvent = (
   | { type: 'delta'; sessionId: string; itemId: string; text: string }
   | { type: 'truncate'; sessionId: string; itemId: string }
   | { type: 'slide-renamed'; from: string; to: string }
+  | { type: 'slide-patch'; sessionId: string; slideId: string; patch: SlidePatch }
+  | {
+      type: 'slide-patch-error';
+      sessionId: string;
+      slideId: string;
+      patchId?: string;
+      error: { code: string; message: string };
+    }
 ) & { rev?: number };
 
 export type AgentSnapshot<T> = T & { rev: number };

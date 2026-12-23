@@ -5,17 +5,28 @@ import { WebSocket, WebSocketServer } from 'ws';
 import path from 'node:path';
 import { createLiveSessionStore, type LiveSessionStore } from '../../live/store.ts';
 import {
+  createSlideDocumentStore,
+  type SlideDocumentStore,
+} from '../../live/slide-documents.ts';
+import type { AgentStreamEvent } from '../../agent/types.ts';
+import type { SlidePatch, SlidePatchErrorCode } from '../../slide-patch/types.ts';
+import {
   type LiveDeckSession,
   type LiveSessionEvent,
   type LiveSessionSnapshot,
   LIVE_SESSION_STATUSES,
   LIVE_SESSION_EVENT,
+  LIVE_SLIDE_EVENT,
+  type LiveSlideDocumentError,
+  type LiveSlideDocumentEvent,
 } from '../../live/types.ts';
 import { isLoopbackRequest, validateMutationRequest } from '../../http/request-guard.ts';
 import { SLIDE_ID_RE } from '../../editing/slide-ops.ts';
 import { type ApiContext, BodyTooLargeError, json, readBody } from './context.ts';
 
 const BODY_LIMIT = 64 * 1024;
+const SLIDE_PATCH_BODY_LIMIT = 256 * 1024;
+const MAX_PAYLOAD = 256 * 1024;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
 const MAX_AGENT_EVENT_HISTORY = 500;
 const MAX_AGENT_EVENT_HISTORY_BYTES = 512 * 1024;
@@ -82,13 +93,46 @@ function parseExpectedRevision(req: import('node:http').IncomingMessage): number
   return Number.isSafeInteger(revision) && revision >= 0 ? revision : 'invalid';
 }
 
-export type LiveSessionTransport = { close: () => Promise<void>; publishAgentEvent: (event: unknown) => void };
+function slidePatchErrorStatus(
+  code: SlidePatchErrorCode | 'revision_conflict' | 'invalid_slide_id',
+): number {
+  if (code === 'not_found') return 404;
+  if (code === 'version_conflict' || code === 'revision_conflict') return 409;
+  if (code === 'ownership_violation') return 403;
+  if (code === 'invalid_tree') return 500;
+  if (code === 'invalid_slide_id') return 400;
+  return 422;
+}
+
+function isSlidePatchAgentEvent(
+  event: unknown,
+): event is Extract<AgentStreamEvent, { type: 'slide-patch' }> {
+  if (!event || typeof event !== 'object') return false;
+  const value = event as Record<string, unknown>;
+  return (
+    value.type === 'slide-patch' &&
+    typeof value.sessionId === 'string' &&
+    typeof value.slideId === 'string' &&
+    Boolean(value.patch) &&
+    typeof value.patch === 'object' &&
+    !Array.isArray(value.patch)
+  );
+}
+
+export type LiveSessionTransport = {
+  close: () => Promise<void>;
+  publishAgentEvent: (event: unknown) => void;
+  slideDocuments: SlideDocumentStore;
+};
 
 export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext): LiveSessionTransport {
   const store: LiveSessionStore = createLiveSessionStore({
     file: path.join(ctx.userCwd, 'node_modules', '.open-slide', 'live-sessions.json'),
   });
-  const websocketServer = new WebSocketServer({ noServer: true, maxPayload: BODY_LIMIT });
+  const slideDocuments = createSlideDocumentStore({
+    file: path.join(ctx.userCwd, 'node_modules', '.open-slide', 'slide-documents.json'),
+  });
+  const websocketServer = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   const sockets = new Set<WebSocket>();
   const sseClients = new Set<ServerResponse>();
   const agentEventHistory: Array<{ id: number; frame: string; bytes: number }> = [];
@@ -114,9 +158,17 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
       data: event,
     });
   };
-  store.subscribe(broadcast);
+  const unsubscribeSessionEvents = store.subscribe(broadcast);
+  const broadcastSlide = (event: LiveSlideDocumentEvent | LiveSlideDocumentError) => {
+    for (const client of sockets) sendSocket(client, {
+      type: 'slide.event',
+      event: LIVE_SLIDE_EVENT,
+      data: event,
+    });
+  };
+  const unsubscribeSlideEvents = slideDocuments.subscribe((event) => broadcastSlide(event));
 
-  const publishAgentEvent = (event: unknown) => {
+  const fanoutAgentEvent = (event: unknown) => {
     const id = ++agentEventSequence;
     const eventId = agentEventEpoch + ':' + id;
     const payload = { type: 'agent.event', id, eventId, data: event };
@@ -149,6 +201,37 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     }
   };
 
+  const publishAgentEvent = (event: unknown) => {
+    if (isSlidePatchAgentEvent(event)) {
+      const reportError = (error: LiveSlideDocumentError['error']) => {
+        fanoutAgentEvent({
+          type: 'slide-patch-error',
+          sessionId: event.sessionId,
+          slideId: event.slideId,
+          patchId: event.patch.patchId,
+          error,
+        });
+        broadcastSlide({
+          type: 'error',
+          slideId: event.slideId,
+          patchId: event.patch.patchId,
+          error,
+          rev: slideDocuments.rev(),
+        });
+      };
+      try {
+        const result = slideDocuments.apply(event.slideId, event.patch);
+        if (!result.ok) reportError(result.error);
+      } catch (error) {
+        reportError({
+          code: 'invalid_patch',
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    fanoutAgentEvent(event);
+  };
+
   // Dedicated RFC 6455 endpoint, separate from Vite's HMR socket.
   const onUpgrade = (req: import('node:http').IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
@@ -163,6 +246,72 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   };
   server.httpServer?.on('upgrade', onUpgrade);
 
+  const handleSlideMessage = (
+    client: WebSocket,
+    message: Record<string, unknown>,
+    requestId: string | null,
+  ): boolean => {
+    if (typeof message.type !== 'string' || !message.type.startsWith('slide.')) return false;
+    const slideId = message.slideId;
+    const fail = (code: string, error: string) => {
+      sendSocket(client, { type: 'slide.error', requestId, slideId, code, error });
+    };
+    if (typeof slideId !== 'string' || !SLIDE_ID_RE.test(slideId)) {
+      fail('invalid_slide_id', 'invalid slide id');
+      return true;
+    }
+    try {
+      if (message.type === 'slide.get') {
+        const snapshot = slideDocuments.ensure(slideId);
+        sendSocket(client, { type: 'slide.snapshot', requestId, snapshot, rev: snapshot.rev });
+        return true;
+      }
+      const expectedRev = message.expectedRev;
+      if (
+        expectedRev !== undefined &&
+        (!Number.isSafeInteger(expectedRev) || expectedRev !== slideDocuments.rev())
+      ) {
+        fail('revision_conflict', 'slide document revision conflict');
+        return true;
+      }
+      if (message.type === 'slide.patch') {
+        if (!message.patch || typeof message.patch !== 'object' || Array.isArray(message.patch)) {
+          fail('invalid_patch', 'patch must be an object');
+          return true;
+        }
+        const result = slideDocuments.apply(slideId, message.patch as SlidePatch);
+        if (!result.ok) {
+          fail(result.error.code, result.error.message);
+          return true;
+        }
+        sendSocket(client, {
+          type: 'slide.updated',
+          requestId,
+          snapshot: result.snapshot,
+          duplicate: result.duplicate,
+          rev: result.snapshot.rev,
+        });
+        return true;
+      }
+      if (message.type === 'slide.undo' || message.type === 'slide.redo') {
+        const snapshot = message.type === 'slide.undo'
+          ? slideDocuments.undo(slideId)
+          : slideDocuments.redo(slideId);
+        if (!snapshot) {
+          fail('invalid_operation', `nothing to ${message.type === 'slide.undo' ? 'undo' : 'redo'}`);
+          return true;
+        }
+        sendSocket(client, { type: 'slide.updated', requestId, snapshot, rev: snapshot.rev });
+        return true;
+      }
+      fail('unsupported_message', 'unsupported slide message');
+      return true;
+    } catch (error) {
+      fail('invalid_patch', error instanceof Error ? error.message : String(error));
+      return true;
+    }
+  };
+
   websocketServer.on('connection', (client) => {
     sockets.add(client);
     client.on('close', () => sockets.delete(client));
@@ -171,6 +320,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
       try {
         const message = JSON.parse(raw.toString()) as Record<string, unknown>;
         const requestId = typeof message.requestId === 'string' ? message.requestId : null;
+        if (handleSlideMessage(client, message, requestId)) return;
         if (message.type === 'session.list') {
           sendSocket(client, { type: 'session.snapshot', requestId, sessions: store.list(), rev: store.rev() });
           return;
@@ -220,6 +370,8 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   const close = () => {
     closed ??= (async () => {
       server.httpServer?.off('upgrade', onUpgrade);
+      unsubscribeSessionEvents();
+      unsubscribeSlideEvents();
       for (const client of sseClients) client.end();
       sseClients.clear();
       const clients = [...sockets];
@@ -231,7 +383,7 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
       forceClose.unref();
       await closeServer;
       clearTimeout(forceClose);
-      await store.close();
+      await Promise.all([store.close(), slideDocuments.close()]);
     })();
     return closed;
   };
@@ -299,6 +451,70 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
         }, 20_000);
         res.on('close', () => { clearInterval(heartbeat); sseClients.delete(res); });
         return;
+      }
+
+      if (method === 'GET' && url.pathname === '/slides') {
+        res.setHeader('cache-control', 'no-store');
+        return json(res, 200, { documents: slideDocuments.list(), rev: slideDocuments.rev() });
+      }
+
+      if (segments[0] === 'slides' && segments[1]) {
+        const slideId = segments[1];
+        if (!SLIDE_ID_RE.test(slideId)) return json(res, 400, { error: 'invalid slide id' });
+
+        if (method === 'GET' && segments.length === 2) {
+          res.setHeader('cache-control', 'no-store');
+          return json(res, 200, slideDocuments.ensure(slideId));
+        }
+
+        if (method === 'DELETE' && segments.length === 2) {
+          const guard = validateMutationRequest(req);
+          if (!guard.ok) return json(res, guard.status, { error: guard.error });
+          assertOpen();
+          const expectedRev = parseExpectedRevision(req);
+          if (expectedRev === 'invalid') return json(res, 400, { error: 'invalid If-Match revision' });
+          if (expectedRev !== null && expectedRev !== slideDocuments.rev()) {
+            return json(res, 409, { error: 'slide document revision conflict', rev: slideDocuments.rev() });
+          }
+          if (!slideDocuments.remove(slideId)) return json(res, 404, { error: 'slide document not found' });
+          return json(res, 200, { ok: true, rev: slideDocuments.rev() });
+        }
+
+        if (method === 'POST' && segments.length === 3) {
+          const action = segments[2];
+          if (action !== 'patches' && action !== 'undo' && action !== 'redo') return next();
+          const guard = validateMutationRequest(req, { requireJsonBody: action === 'patches' });
+          if (!guard.ok) return json(res, guard.status, { error: guard.error });
+          const body = action === 'patches' ? await readBody(req, SLIDE_PATCH_BODY_LIMIT) : null;
+          assertOpen();
+          const expectedRev = parseExpectedRevision(req);
+          if (expectedRev === 'invalid') return json(res, 400, { error: 'invalid If-Match revision' });
+          if (expectedRev !== null && expectedRev !== slideDocuments.rev()) {
+            return json(res, 409, { error: 'slide document revision conflict', rev: slideDocuments.rev() });
+          }
+
+          if (action === 'patches') {
+            if (!body || typeof body !== 'object' || Array.isArray(body)) {
+              return json(res, 400, { error: 'request body must be an object' });
+            }
+            const patch = (body as Record<string, unknown>).patch;
+            if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+              return json(res, 400, { error: 'patch must be an object' });
+            }
+            const result = slideDocuments.apply(slideId, patch as SlidePatch);
+            if (!result.ok) {
+              return json(res, slidePatchErrorStatus(result.error.code), {
+                error: result.error.message,
+                code: result.error.code,
+              });
+            }
+            return json(res, 200, { ...result.snapshot, duplicate: result.duplicate });
+          }
+
+          const snapshot = action === 'undo' ? slideDocuments.undo(slideId) : slideDocuments.redo(slideId);
+          if (!snapshot) return json(res, 409, { error: `nothing to ${action}` });
+          return json(res, 200, snapshot);
+        }
       }
 
       if (method === 'GET' && url.pathname === '/sessions') {
@@ -372,5 +588,5 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
     }
   });
 
-  return { close, publishAgentEvent };
+  return { close, publishAgentEvent, slideDocuments };
 }

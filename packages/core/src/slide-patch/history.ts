@@ -1,6 +1,13 @@
 import { applySlidePatch } from './protocol.ts';
 import type { SlideDocument, SlidePatch, SlidePatchResult } from './types.ts';
 
+export type SlideHistorySnapshot = {
+  current: SlideDocument;
+  past: SlideDocument[];
+  future: SlideDocument[];
+  seenPatchIds: string[];
+};
+
 export class SlideHistory {
   private past: SlideDocument[] = [];
   private future: SlideDocument[] = [];
@@ -17,6 +24,26 @@ export class SlideHistory {
 
   get document(): SlideDocument {
     return this.current;
+  }
+
+  snapshot(): SlideHistorySnapshot {
+    return {
+      current: this.current,
+      past: [...this.past],
+      future: [...this.future],
+      seenPatchIds: [...this.seenPatchIds],
+    };
+  }
+
+  static fromSnapshot(snapshot: SlideHistorySnapshot, historyLimit = 100): SlideHistory {
+    const history = new SlideHistory(snapshot.current, historyLimit);
+    history.past = [...snapshot.past].slice(-historyLimit);
+    history.future = [...snapshot.future];
+    history.seenPatchIds = new Set(snapshot.seenPatchIds);
+    for (const document of [snapshot.current, ...history.past, ...history.future]) {
+      for (const patchId of document.appliedPatchIds) history.seenPatchIds.add(patchId);
+    }
+    return history;
   }
 
   canUndo(): boolean {

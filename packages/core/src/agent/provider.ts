@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { SlidePatch } from '../slide-patch/types.ts';
 import type {
   AgentEffort,
   AgentModelOption,
@@ -20,7 +21,8 @@ export type ProviderEvent =
   | { type: 'result'; durationMs: number | null; costUsd: number | null }
   // Questions the agent wrote into its reply instead of asking through a
   // tool: the turn ends, and the answers arrive as the next prompt.
-  | { type: 'questions'; questions: AgentQuestion[] };
+  | { type: 'questions'; questions: AgentQuestion[] }
+  | { type: 'slide-patch'; slideId: string; patch: SlidePatch };
 
 export type PermissionRequest = { tool: string; title: string; detail: string | null };
 
@@ -38,6 +40,8 @@ export type ProviderRunOptions = {
   permissionMode: AgentPermissionMode;
   signal: AbortSignal;
   emit: (event: ProviderEvent) => void;
+  /** Optional structured-document reader used by the slide-patch tools. */
+  getSlideDocument?: (slideId: string) => unknown;
   askUser: (questions: AgentQuestion[]) => Promise<Record<string, string> | null>;
   requestPermission: (request: PermissionRequest) => Promise<boolean>;
 };
@@ -63,6 +67,24 @@ export class ProviderUnavailableError extends Error {
 }
 
 const DETAIL_MAX = 400;
+
+export function slidePatchFromToolArgs(args: Record<string, unknown>): {
+  slideId: string;
+  patch: SlidePatch;
+} {
+  const slideId = args.slideId;
+  const patch = args.patch;
+  if (
+    typeof slideId !== 'string' ||
+    !slideId ||
+    !patch ||
+    typeof patch !== 'object' ||
+    Array.isArray(patch)
+  ) {
+    throw new Error('apply_slide_patch requires slideId and a patch object.');
+  }
+  return { slideId, patch: patch as SlidePatch };
+}
 
 export function clipDetail(value: unknown): string | null {
   if (value === undefined || value === null) return null;

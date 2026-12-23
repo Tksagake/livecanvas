@@ -51,10 +51,11 @@ export function createAgentRunner(opts: {
   userCwd: string;
   writableRoots: string[];
   store: SessionStore;
+  getSlideDocument?: (slideId: string) => unknown;
   providers: Record<AgentProviderId, AgentProvider>;
   onTurnEnd?: (turn: TurnEnd) => void | Promise<void>;
 }) {
-  const { userCwd, writableRoots, store, providers, onTurnEnd } = opts;
+  const { userCwd, writableRoots, store, providers, onTurnEnd, getSlideDocument } = opts;
   const running = new Map<string, AbortController>();
   const pending = new Map<string, PendingPrompt>();
   const lastOptions = new Map<string, SendOptions>();
@@ -200,6 +201,9 @@ export function createAgentRunner(opts: {
         case 'questions':
           appendQuestion(event.questions);
           return;
+        case 'slide-patch':
+          store.recordSlidePatch(sessionId, event.slideId, event.patch);
+          return;
         case 'result':
           resultSeen = true;
           store.appendItem(sessionId, {
@@ -298,6 +302,7 @@ export function createAgentRunner(opts: {
         permissionMode,
         signal: controller.signal,
         emit,
+        getSlideDocument,
         askUser,
         requestPermission,
       })
