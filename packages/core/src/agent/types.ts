@@ -156,7 +156,7 @@ export type AgentStreamEvent = (
   | {
       type: 'slide-patch-error';
       sessionId: string;
-      slideId: string;
+      slideId?: string;
       patchId?: string;
       error: { code: string; message: string };
     }

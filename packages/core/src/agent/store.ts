@@ -249,6 +249,15 @@ export function createSessionStore(opts: { file: string | null }) {
     touch(session);
   }
 
+  function recordSlidePatchError(
+    sessionId: string,
+    input: { slideId?: string; patchId?: string; error: { code: string; message: string } },
+  ): void {
+    const session = require(sessionId);
+    emit({ type: 'slide-patch-error', sessionId, ...input });
+    touch(session);
+  }
+
   function subscribe(listener: Listener): () => void {
     listeners.add(listener);
     return () => {
@@ -282,6 +291,7 @@ export function createSessionStore(opts: { file: string | null }) {
     truncateFrom,
     appendDelta,
     recordSlidePatch,
+    recordSlidePatchError,
     subscribe,
     flush,
     close,

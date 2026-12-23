@@ -126,6 +126,12 @@ describe('createAgentRunner', () => {
     };
     const { store, runner } = setup(async (opts) => {
       opts.emit({ type: 'slide-patch', slideId: 'deck', patch });
+      opts.emit({
+        type: 'slide-patch-error',
+        slideId: 'deck',
+        patchId: 'patch-1',
+        error: { code: 'interrupted', message: 'interrupted output' },
+      });
       opts.emit({ type: 'result', durationMs: 1, costUsd: null });
     });
     store.subscribe((event) => events.push(event));
@@ -138,6 +144,13 @@ describe('createAgentRunner', () => {
       sessionId: session.id,
       slideId: 'deck',
       patch,
+    }));
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'slide-patch-error',
+      sessionId: session.id,
+      slideId: 'deck',
+      patchId: 'patch-1',
+      error: { code: 'interrupted', message: 'interrupted output' },
     }));
   });
 

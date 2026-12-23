@@ -2,7 +2,6 @@ import type {
   RenderDiff,
   RenderedSlide,
   SlideDocument,
-  SlidePatchErrorCode,
 } from '../slide-patch/types.ts';
 
 export const LIVE_SESSION_STATUSES = ['preparing', 'live', 'ended'] as const;
@@ -71,7 +70,7 @@ export type LiveSlideDocumentError = {
   type: 'error';
   slideId: string;
   patchId?: string;
-  error: { code: SlidePatchErrorCode | 'revision_conflict' | 'invalid_slide_id'; message: string };
+  error: { code: string; message: string };
   rev?: number;
 };
 

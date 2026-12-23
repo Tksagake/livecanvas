@@ -204,6 +204,13 @@ export function createAgentRunner(opts: {
         case 'slide-patch':
           store.recordSlidePatch(sessionId, event.slideId, event.patch);
           return;
+        case 'slide-patch-error':
+          store.recordSlidePatchError(sessionId, {
+            slideId: event.slideId,
+            patchId: event.patchId,
+            error: event.error,
+          });
+          return;
         case 'result':
           resultSeen = true;
           store.appendItem(sessionId, {

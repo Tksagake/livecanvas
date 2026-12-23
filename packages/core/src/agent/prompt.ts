@@ -8,6 +8,9 @@ const PAGE_BY_PAGE =
 const DECK_SLUG =
   "This deck's folder still has a placeholder name. Never rename or move the folder yourself: once the deck has content, end your final reply with a slug for it on a line of its own as <deck-slug>short-kebab-case-english-slug</deck-slug>, and open-slide renames the folder from it.";
 
+export const SLIDE_PATCH_OUTPUT_INSTRUCTION =
+  'When working with a structured SlidePatch document rather than the TSX editor, emit complete <open-slide-patch> blocks containing a JSON envelope {"slideId":"slide-id","patch":{...}}. Each patch must include protocolVersion 1, patchId, baseVersion, actor, complete:true, and operations. Never emit a partial block; interrupted output is discarded and reported as an error.';
+
 export function systemPromptAppend(askInstruction: string): string {
   return [
     'You are running inside the open-slide dev server, driven from its in-app agent panel in the browser rather than a terminal.',
@@ -15,6 +18,7 @@ export function systemPromptAppend(askInstruction: string): string {
     'Use the project skills: create-slide to draft a new deck, apply-comments to resolve @slide-comment markers left by the inspector, create-theme for themes, and slide-authoring as the technical reference before writing a page.',
     PAGE_BY_PAGE,
     'Keep replies short and concrete: the panel is narrow. Prefer doing the work over describing it, and finish with a one-line summary of what changed.',
+    SLIDE_PATCH_OUTPUT_INSTRUCTION,
     askInstruction,
   ].join(' ');
 }

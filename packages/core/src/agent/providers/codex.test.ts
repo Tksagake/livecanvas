@@ -231,6 +231,51 @@ describe('createCodexMapper item ids', () => {
   });
 });
 
+describe('createCodexMapper structured output', () => {
+  it('emits complete patches and reports interrupted blocks without committing them', () => {
+    const { events, mapper } = collect();
+    const patch = {
+      protocolVersion: 1 as const,
+      patchId: 'patch-1',
+      baseVersion: 0,
+      actor: 'ai' as const,
+      complete: true,
+      operations: [
+        {
+          id: 'operation-1',
+          kind: 'add' as const,
+          component: { id: 'note', kind: 'text' as const, props: { text: 'Hello' }, owner: 'ai' as const },
+        },
+      ],
+    };
+    const block = `<open-slide-patch>${JSON.stringify({ slideId: 'deck', patch })}</open-slide-patch>`;
+
+    mapper.handle({ type: 'item.started', item: { type: 'agent_message', id: 'm1', text: '' } });
+    mapper.handle({
+      type: 'item.updated',
+      item: { type: 'agent_message', id: 'm1', text: `Before ${block}` },
+    });
+    mapper.handle({
+      type: 'item.completed',
+      item: { type: 'agent_message', id: 'm1', text: `Before ${block}` },
+    });
+    expect(events).toContainEqual({ type: 'slide-patch', slideId: 'deck', patch });
+
+    mapper.handle({
+      type: 'item.started',
+      item: { type: 'agent_message', id: 'm2', text: '<open-slide-patch>{"slideId":"deck"' },
+    });
+    mapper.handle({ type: 'turn.failed', error: { message: 'interrupted' } });
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'slide-patch-error',
+      slideId: 'deck',
+      error: expect.objectContaining({ code: 'interrupted' }),
+    }));
+    expect(events.filter((event) => event.type === 'slide-patch')).toHaveLength(1);
+  });
+});
+
 describe('parseCodexModelsCache', () => {
   it('lists the models the Codex picker shows, in its order', () => {
     const models = parseCodexModelsCache({

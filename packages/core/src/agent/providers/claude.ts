@@ -8,6 +8,7 @@ import {
 import {
   type AgentProvider,
   clipDetail,
+  createSlidePatchOutputEmitter,
   isInsideRoots,
   type ProviderEvent,
   type ProviderRunOptions,
@@ -110,13 +111,23 @@ export function createClaudeMapper(emit: (event: ProviderEvent) => void, cwd: st
   let counter = 0;
   const nextId = () => `t-${Date.now().toString(36)}-${(counter++).toString(36)}`;
   const textByIndex = new Map<number, string>();
+  const pendingPatchText = new Map<number, string>();
   const openTextIds: string[] = [];
+  const emitPatchOutput = createSlidePatchOutputEmitter(emit);
   let resultSeen = false;
 
+  const finishPendingPatchText = () => {
+    const pending = [...pendingPatchText.values()];
+    pendingPatchText.clear();
+    for (const text of pending) emitPatchOutput(text);
+  };
+
   const handleBlocks = (blocks: ClaudeContentBlock[]) => {
-    for (const block of blocks) {
+    for (const [index, block] of blocks.entries()) {
       if (block.type === 'text') {
         const { text } = block;
+        emitPatchOutput(text);
+        pendingPatchText.delete(index);
         const id = openTextIds.shift();
         if (id) {
           emit({ type: 'text-end', id, text });
@@ -138,6 +149,9 @@ export function createClaudeMapper(emit: (event: ProviderEvent) => void, cwd: st
     get resultSeen() {
       return resultSeen;
     },
+    finish() {
+      finishPendingPatchText();
+    },
     handle(msg: ClaudeSdkMessage): void {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'system' && msg.subtype === 'init') {
@@ -151,14 +165,16 @@ export function createClaudeMapper(emit: (event: ProviderEvent) => void, cwd: st
         if (ev.type === 'content_block_start') {
           if (ev.content_block.type === 'text') {
             const id = nextId();
+            pendingPatchText.set(ev.index, '');
             textByIndex.set(ev.index, id);
             openTextIds.push(id);
             emit({ type: 'text-start', id });
           }
         } else if (ev.type === 'content_block_delta') {
           const id = textByIndex.get(ev.index);
-          if (id && ev.delta.type === 'text_delta' && ev.delta.text) {
-            emit({ type: 'text-delta', id, text: ev.delta.text });
+          if (ev.delta.type === 'text_delta' && ev.delta.text) {
+            pendingPatchText.set(ev.index, (pendingPatchText.get(ev.index) ?? '') + ev.delta.text);
+            if (id) emit({ type: 'text-delta', id, text: ev.delta.text });
           }
         }
         return;
@@ -182,6 +198,7 @@ export function createClaudeMapper(emit: (event: ProviderEvent) => void, cwd: st
         return;
       }
       if (msg.type === 'result') {
+        finishPendingPatchText();
         resultSeen = true;
         if (msg.session_id) emit({ type: 'session-id', id: msg.session_id });
         if (msg.is_error || (msg.subtype && msg.subtype !== 'success')) {
@@ -284,6 +301,8 @@ export function createClaudeProvider(): AgentProvider {
         const base = err instanceof Error ? err.message : String(err);
         const tail = stderr.trim();
         throw new Error(tail && !base.includes(tail) ? `${base}\n${tail}` : base);
+      } finally {
+        mapper.finish();
       }
     },
   };

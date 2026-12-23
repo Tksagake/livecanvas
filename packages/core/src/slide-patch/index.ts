@@ -8,6 +8,15 @@ export {
 } from './protocol.ts';
 export { applyRenderDiff, diffSlideRender, renderSlide } from './renderer.ts';
 export {
+  createSlidePatchOutputParser,
+  parseSlidePatchOutput,
+  SLIDE_PATCH_CLOSE_TAG,
+  SLIDE_PATCH_OPEN_TAG,
+  type SlidePatchOutputError,
+  type SlidePatchOutputErrorCode,
+  type SlidePatchOutputHandlers,
+} from './output.ts';
+export {
   COMPONENT_KINDS,
   CONTENT_OWNERS,
   type ComponentKind,

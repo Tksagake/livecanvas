@@ -104,6 +104,20 @@ function slidePatchErrorStatus(
   return 422;
 }
 
+function isSlidePatchErrorAgentEvent(
+  event: unknown,
+): event is Extract<AgentStreamEvent, { type: 'slide-patch-error' }> {
+  if (!event || typeof event !== 'object') return false;
+  const value = event as Record<string, unknown>;
+  return (
+    value.type === 'slide-patch-error' &&
+    typeof value.sessionId === 'string' &&
+    Boolean(value.error) &&
+    typeof value.error === 'object' &&
+    !Array.isArray(value.error)
+  );
+}
+
 function isSlidePatchAgentEvent(
   event: unknown,
 ): event is Extract<AgentStreamEvent, { type: 'slide-patch' }> {
@@ -202,6 +216,19 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
   };
 
   const publishAgentEvent = (event: unknown) => {
+    if (isSlidePatchErrorAgentEvent(event)) {
+      if (event.slideId) {
+        broadcastSlide({
+          type: 'error',
+          slideId: event.slideId,
+          patchId: event.patchId,
+          error: event.error,
+          rev: slideDocuments.rev(),
+        });
+      }
+      fanoutAgentEvent(event);
+      return;
+    }
     if (isSlidePatchAgentEvent(event)) {
       const reportError = (error: LiveSlideDocumentError['error']) => {
         fanoutAgentEvent({

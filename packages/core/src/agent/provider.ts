@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { parseSlidePatchOutput } from '../slide-patch/output.ts';
 import type { SlidePatch } from '../slide-patch/types.ts';
 import type {
   AgentEffort,
@@ -22,7 +23,39 @@ export type ProviderEvent =
   // Questions the agent wrote into its reply instead of asking through a
   // tool: the turn ends, and the answers arrive as the next prompt.
   | { type: 'questions'; questions: AgentQuestion[] }
-  | { type: 'slide-patch'; slideId: string; patch: SlidePatch };
+  | { type: 'slide-patch'; slideId: string; patch: SlidePatch }
+  | {
+      type: 'slide-patch-error';
+      slideId?: string;
+      patchId?: string;
+      error: { code: string; message: string };
+    };
+
+export function createSlidePatchOutputEmitter(emit: (event: ProviderEvent) => void) {
+  const seenPatches = new Set<string>();
+  const seenErrors = new Set<string>();
+  return (text: string) => {
+    parseSlidePatchOutput(text, {
+      onPatch: (slideId, patch) => {
+        const key = JSON.stringify({ slideId, patch });
+        if (seenPatches.has(key)) return;
+        seenPatches.add(key);
+        emit({ type: 'slide-patch', slideId, patch });
+      },
+      onError: (error) => {
+        const key = JSON.stringify(error);
+        if (seenErrors.has(key)) return;
+        seenErrors.add(key);
+        emit({
+          type: 'slide-patch-error',
+          slideId: error.slideId,
+          patchId: error.patchId,
+          error: { code: error.code, message: error.message },
+        });
+      },
+    });
+  };
+}
 
 export type PermissionRequest = { tool: string; title: string; detail: string | null };
 

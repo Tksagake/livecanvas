@@ -72,6 +72,14 @@ forwarding the event. OpenRouter and Gemini expose an `apply_slide_patch`
 tools for reading the current snapshot and applying structured edits. Validation errors are emitted as
 `slide-patch-error` and `slide.error` events.
 
+Claude and Codex use the same provider-neutral output format as a fallback:
+assistant text can contain complete `<open-slide-patch>` envelopes shaped like
+`{"slideId":"deck","patch":{...}}`. The adapters buffer partial text and parse
+only complete envelopes. On turn completion, failure, or stream shutdown,
+incomplete blocks emit `slide-patch-error` with `interrupted`, `malformed_json`,
+`invalid_envelope`, or `too_large` as appropriate; they never reach the document
+store. Repeated identical output is deduplicated by the mapper.
+
 The browser reuses the Phase 1 WebSocket/SSE lifecycle through
 `use-live-session.ts`. `use-slide-document.ts` loads snapshots, discards stale
 revisions, applies matching render diffs, falls back to full renders, and

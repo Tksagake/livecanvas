@@ -6,6 +6,7 @@ import { extractQuestionBlock, TEXT_QUESTIONS_INSTRUCTION } from '../prompt.ts';
 import {
   type AgentProvider,
   clipDetail,
+  createSlidePatchOutputEmitter,
   type ProviderEvent,
   type ProviderRunOptions,
   ProviderUnavailableError,
@@ -80,7 +81,15 @@ async function readCodexModels(): Promise<AgentModelOption[]> {
 // `item_0` again on every turn, so its ids can't key transcript items.
 export function createCodexMapper(emit: (event: ProviderEvent) => void) {
   const toolIds = new Map<string, string>();
+  const pendingPatchText = new Map<string, string>();
+  const emitPatchOutput = createSlidePatchOutputEmitter(emit);
   let resultSeen = false;
+
+  const finishPendingPatchText = () => {
+    const pending = [...pendingPatchText.values()];
+    pendingPatchText.clear();
+    for (const text of pending) emitPatchOutput(text);
+  };
 
   const startTool = (item: CodexItem, name: string, title: string, detail: string | null) => {
     const known = toolIds.get(item.id);
@@ -113,6 +122,12 @@ export function createCodexMapper(emit: (event: ProviderEvent) => void) {
   const handleItem = (phase: 'started' | 'updated' | 'completed', item: CodexItem) => {
     switch (item.type) {
       case 'agent_message': {
+        if (phase === 'completed') {
+          emitPatchOutput(item.text);
+          pendingPatchText.delete(item.id);
+        } else {
+          pendingPatchText.set(item.id, item.text);
+        }
         if (phase !== 'completed' || !item.text.trim()) return;
         const asked = extractQuestionBlock(item.text);
         const text = asked ? asked.text : item.text;
@@ -148,6 +163,9 @@ export function createCodexMapper(emit: (event: ProviderEvent) => void) {
     get resultSeen() {
       return resultSeen;
     },
+    finish() {
+      finishPendingPatchText();
+    },
     handle(event: CodexThreadEvent): void {
       if (!event || typeof event !== 'object') return;
       switch (event.type) {
@@ -164,14 +182,17 @@ export function createCodexMapper(emit: (event: ProviderEvent) => void) {
           handleItem('completed', event.item);
           return;
         case 'turn.failed':
+          finishPendingPatchText();
           resultSeen = true;
           emit({ type: 'error', text: event.error.message });
           emit({ type: 'result', durationMs: null, costUsd: null });
           return;
         case 'error':
+          finishPendingPatchText();
           emit({ type: 'error', text: event.message });
           return;
         case 'turn.completed':
+          finishPendingPatchText();
           resultSeen = true;
           emit({ type: 'result', durationMs: null, costUsd: null });
           return;
@@ -221,6 +242,8 @@ export function createCodexProvider(): AgentProvider {
       } catch (err) {
         if (opts.signal.aborted || mapper.resultSeen) return;
         throw err;
+      } finally {
+        mapper.finish();
       }
       if (thread.id) opts.emit({ type: 'session-id', id: thread.id });
     },

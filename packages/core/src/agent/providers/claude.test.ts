@@ -220,3 +220,75 @@ describe('createClaudeMapper', () => {
     expect(events[1]).toEqual({ type: 'error', text: 'boom' });
   });
 });
+
+describe('createClaudeMapper structured output', () => {
+  it('emits a complete patch once and reports an interrupted partial block', () => {
+    const { events, mapper } = collect();
+    const patch = {
+      protocolVersion: 1 as const,
+      patchId: 'patch-1',
+      baseVersion: 0,
+      actor: 'ai' as const,
+      complete: true,
+      operations: [
+        {
+          id: 'operation-1',
+          kind: 'add' as const,
+          component: { id: 'note', kind: 'text' as const, props: { text: 'Hello' }, owner: 'ai' as const },
+        },
+      ],
+    };
+    const block = `<open-slide-patch>${JSON.stringify({ slideId: 'deck', patch })}</open-slide-patch>`;
+    const streamEvent = (index: number, text: string): ClaudeSdkMessage => ({
+      type: 'stream_event',
+      session_id: 's',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_delta',
+        index,
+        delta: { type: 'text_delta', text },
+      },
+    });
+
+    mapper.handle({
+      type: 'stream_event',
+      session_id: 's',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'text', text: '' },
+      },
+    });
+    mapper.handle(streamEvent(0, block.slice(0, 30)));
+    mapper.handle(streamEvent(0, block.slice(30)));
+    mapper.handle({
+      type: 'assistant',
+      session_id: 's',
+      parent_tool_use_id: null,
+      message: { content: [{ type: 'text', text: block }] },
+    });
+    expect(events.filter((event) => event.type === 'slide-patch')).toHaveLength(1);
+    expect(events).toContainEqual({ type: 'slide-patch', slideId: 'deck', patch });
+
+    mapper.handle({
+      type: 'stream_event',
+      session_id: 's',
+      parent_tool_use_id: null,
+      event: {
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'text', text: '' },
+      },
+    });
+    mapper.handle(streamEvent(1, '<open-slide-patch>{"slideId":"deck"'));
+    mapper.handle({ type: 'result', subtype: 'error_during_execution', session_id: 's', is_error: true });
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'slide-patch-error',
+      slideId: 'deck',
+      error: expect.objectContaining({ code: 'interrupted' }),
+    }));
+    expect(events.filter((event) => event.type === 'slide-patch')).toHaveLength(1);
+  });
+});

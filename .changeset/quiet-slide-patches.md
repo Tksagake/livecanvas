@@ -2,4 +2,4 @@
 '@open-slide/core': minor
 ---
 
-Add persistent LiveCanvas SlidePatch documents, realtime structured rendering, agent patch tools, and undo/redo history.
+Add persistent LiveCanvas SlidePatch documents, realtime structured rendering, resilient provider output handling, agent patch tools, and undo/redo history.

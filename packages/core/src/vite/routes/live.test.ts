@@ -5,6 +5,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createCodexMapper } from '../../agent/providers/codex.ts';
 import { registerLiveSessionRoutes } from './live.ts';
 import type { ApiContext } from './context.ts';
 import type { ViteDevServer } from 'vite';
@@ -347,6 +348,28 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     const current = await fetch(`${server.base}/__live/slides/deck`);
     expect(await current.json()).toMatchObject({ document: { version: 2 } });
 
+    const errorFrameReady = new Promise<void>((resolve) => {
+      const onMessage = (data: unknown) => {
+        const frame = JSON.parse(String(data)) as {
+          type?: string;
+          data?: { type?: string; error?: { code?: string } };
+        };
+        if (frame.type === 'slide.event' && frame.data?.type === 'error' && frame.data.error?.code === 'interrupted') {
+          client.off('message', onMessage);
+          resolve();
+        }
+      };
+      client.on('message', onMessage);
+    });
+    server.transport.publishAgentEvent({
+      type: 'slide-patch-error',
+      sessionId: 'agent-1',
+      slideId: 'deck',
+      patchId: 'patch-2',
+      error: { code: 'interrupted', message: 'interrupted output' },
+    });
+    await errorFrameReady;
+
     const undoResponse = await fetch(`${server.base}/__live/slides/deck/undo`, { method: 'POST' });
     expect(undoResponse.status).toBe(200);
     expect(await undoResponse.json()).toMatchObject({ document: { version: 1 }, canRedo: true });
@@ -357,5 +380,51 @@ describe('LiveCanvas HTTP and realtime transport', () => {
     const closed = once(client, 'close');
     client.close();
     await closed;
+  });
+
+  it('applies provider structured output and discards interrupted output', async () => {
+    const server = await startLiveServer();
+    servers.push(server);
+    const mapper = createCodexMapper((event) =>
+      server.transport.publishAgentEvent(
+        event.type === 'slide-patch' || event.type === 'slide-patch-error'
+          ? { ...event, sessionId: 'agent-1' }
+          : event,
+      ),
+    );
+    const patch = {
+      protocolVersion: 1 as const,
+      patchId: 'provider-patch',
+      baseVersion: 0,
+      actor: 'ai' as const,
+      complete: true,
+      operations: [
+        {
+          id: 'provider-operation',
+          kind: 'add' as const,
+          component: { id: 'provider-note', kind: 'text' as const, props: { text: 'Provider draft' }, owner: 'ai' as const },
+        },
+      ],
+    };
+    const block = `<open-slide-patch>${JSON.stringify({ slideId: 'deck', patch })}</open-slide-patch>`;
+
+    mapper.handle({
+      type: 'item.started',
+      item: { type: 'agent_message', id: 'partial', text: '<open-slide-patch>{"slideId":"deck"' },
+    });
+    mapper.handle({ type: 'turn.failed', error: { message: 'interrupted' } });
+    const interrupted = await fetch(`${server.base}/__live/slides/deck`);
+    expect(await interrupted.json()).toMatchObject({ document: { version: 0 } });
+
+    mapper.handle({
+      type: 'item.completed',
+      item: { type: 'agent_message', id: 'complete', text: block },
+    });
+    mapper.handle({ type: 'turn.completed', usage: {} });
+    const completed = await fetch(`${server.base}/__live/slides/deck`);
+    expect(await completed.json()).toMatchObject({
+      document: { version: 1 },
+      render: { version: 1 },
+    });
   });
 });
