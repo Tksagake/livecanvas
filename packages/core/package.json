@@ -16,6 +16,10 @@
       "types": "./dist/locale/index.d.ts",
       "import": "./dist/locale/index.js"
     },
+    "./slide-patch": {
+      "types": "./dist/slide-patch/index.d.ts",
+      "import": "./dist/slide-patch/index.js"
+    },
     "./env": {
       "types": "./env.d.ts"
     }
