@@ -9,6 +9,7 @@ import {
   type SlideDocumentStore,
 } from '../../live/slide-documents.ts';
 import type { AgentStreamEvent } from '../../agent/types.ts';
+import { normalizeAgentSlidePatch } from '../../slide-patch/protocol.ts';
 import type { SlidePatch, SlidePatchErrorCode } from '../../slide-patch/types.ts';
 import {
   type LiveDeckSession,
@@ -230,24 +231,25 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
       return;
     }
     if (isSlidePatchAgentEvent(event)) {
+      const normalizedEvent = { ...event, patch: normalizeAgentSlidePatch(event.patch) };
       const reportError = (error: LiveSlideDocumentError['error']) => {
         fanoutAgentEvent({
           type: 'slide-patch-error',
-          sessionId: event.sessionId,
-          slideId: event.slideId,
-          patchId: event.patch.patchId,
+          sessionId: normalizedEvent.sessionId,
+          slideId: normalizedEvent.slideId,
+          patchId: normalizedEvent.patch.patchId,
           error,
         });
         broadcastSlide({
           type: 'error',
-          slideId: event.slideId,
-          patchId: event.patch.patchId,
+          slideId: normalizedEvent.slideId,
+          patchId: normalizedEvent.patch.patchId,
           error,
           rev: slideDocuments.rev(),
         });
       };
       try {
-        const result = slideDocuments.apply(event.slideId, event.patch);
+        const result = slideDocuments.apply(normalizedEvent.slideId, normalizedEvent.patch);
         if (!result.ok) reportError(result.error);
       } catch (error) {
         reportError({
@@ -255,6 +257,8 @@ export function registerLiveSessionRoutes(server: ViteDevServer, ctx: ApiContext
           message: error instanceof Error ? error.message : String(error),
         });
       }
+      fanoutAgentEvent(normalizedEvent);
+      return;
     }
     fanoutAgentEvent(event);
   };

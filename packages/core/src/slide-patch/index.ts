@@ -4,7 +4,10 @@ export {
   cloneSlideDocument,
   createSlideDocument,
   jsonEqual,
+  normalizeAgentSlidePatch,
+  slidePatchFingerprint,
   validateSlideDocument,
+  validateSlidePatch,
 } from './protocol.ts';
 export { applyRenderDiff, diffSlideRender, renderSlide } from './renderer.ts';
 export {
@@ -32,6 +35,7 @@ export {
   type SlideDocument,
   type SlidePatch,
   type SlidePatchErrorCode,
+  type SlidePatchFailure,
   type SlidePatchOperation,
   type SlidePatchResult,
 } from './types.ts';

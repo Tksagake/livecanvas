@@ -319,6 +319,7 @@ describe('LiveCanvas HTTP and realtime transport', () => {
       ...firstPatch,
       patchId: 'patch-2',
       baseVersion: 1,
+      actor: 'presenter' as const,
       operations: [
         {
           id: 'operation-2',

@@ -68,6 +68,16 @@ function readPersisted(file: string): PersistedShape {
           throw new Error('invalid patch history');
         seen.add(patchId);
       }
+      if (history.patchFingerprints !== undefined) {
+        if (
+          !isRecord(history.patchFingerprints) ||
+          Object.entries(history.patchFingerprints).some(
+            ([patchId, fingerprint]) => !PATCH_ID_RE.test(patchId) || typeof fingerprint !== 'string',
+          )
+        ) {
+          throw new Error('invalid patch fingerprints');
+        }
+      }
       for (const document of [history.current, ...history.past, ...history.future]) {
         const error = validateSlideDocument(document);
         if (error) throw new Error(error);
@@ -178,6 +188,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
       render: renderSlide(document),
       diff: diffSlideRender(null, document),
       baseVersion: null,
+      baseRev: null,
       canUndo: false,
       canRedo: false,
     });
@@ -199,11 +210,20 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
   }
 
   function apply(slideId: string, patch: SlidePatch): SlideDocumentMutationResult {
-    const history = ensureHistory(slideId);
+    assertOpen();
+    assertSlideId(slideId);
+    const existing = histories.get(slideId);
+    if (!existing && histories.size >= MAX_DOCUMENTS) throw new Error('slide document limit reached');
+    const history = existing ?? new SlideHistory(createSlideDocument(slideId), MAX_HISTORY);
     const previous = history.document;
+    const baseRev = rev;
     const result = history.commit(patch);
     if (!result.ok) return result;
-    if (result.duplicate) return { ok: true, snapshot: snapshot(history), duplicate: true };
+    if (!existing) histories.set(slideId, history);
+    if (result.duplicate) {
+      if (!existing) scheduleSave();
+      return { ok: true, snapshot: snapshot(history), duplicate: true };
+    }
     const next = history.document;
     const document = cloneSlideDocument(next);
     emit({
@@ -213,6 +233,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
       render: renderSlide(document),
       diff: diffSlideRender(previous, next),
       baseVersion: previous.version,
+      baseRev,
       canUndo: history.canUndo(),
       canRedo: history.canRedo(),
     });
@@ -226,6 +247,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
     const history = histories.get(slideId);
     if (!history) return null;
     const previous = history.document;
+    const baseRev = rev;
     const next = history.undo();
     if (!next) return null;
     const document = cloneSlideDocument(next);
@@ -236,6 +258,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
       render: renderSlide(document),
       diff: diffSlideRender(previous, next),
       baseVersion: previous.version,
+      baseRev,
       canUndo: history.canUndo(),
       canRedo: history.canRedo(),
     });
@@ -249,6 +272,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
     const history = histories.get(slideId);
     if (!history) return null;
     const previous = history.document;
+    const baseRev = rev;
     const next = history.redo();
     if (!next) return null;
     const document = cloneSlideDocument(next);
@@ -259,6 +283,7 @@ export function createSlideDocumentStore(opts: { file: string | null }) {
       render: renderSlide(document),
       diff: diffSlideRender(previous, next),
       baseVersion: previous.version,
+      baseRev,
       canUndo: history.canUndo(),
       canRedo: history.canRedo(),
     });

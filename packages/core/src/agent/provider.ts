@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { parseSlidePatchOutput } from '../slide-patch/output.ts';
+import { normalizeAgentSlidePatch } from '../slide-patch/protocol.ts';
 import type { SlidePatch } from '../slide-patch/types.ts';
 import type {
   AgentEffort,
@@ -116,7 +117,7 @@ export function slidePatchFromToolArgs(args: Record<string, unknown>): {
   ) {
     throw new Error('apply_slide_patch requires slideId and a patch object.');
   }
-  return { slideId, patch: patch as SlidePatch };
+  return { slideId, patch: normalizeAgentSlidePatch(patch as SlidePatch) };
 }
 
 export function clipDetail(value: unknown): string | null {

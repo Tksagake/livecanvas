@@ -77,6 +77,8 @@ export type SlidePatchResult =
   | { ok: true; document: SlideDocument; duplicate: boolean }
   | { ok: false; error: { code: SlidePatchErrorCode; message: string } };
 
+export type SlidePatchFailure = Extract<SlidePatchResult, { ok: false }>;
+
 export type RenderComponent = Omit<SlideComponent, 'children'>;
 
 export type RenderNode = RenderComponent & {

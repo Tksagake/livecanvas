@@ -60,6 +60,8 @@ export type LiveSlideDocumentEvent = (
       diff: RenderDiff;
       /** Version of the document the diff was generated from. */
       baseVersion: number | null;
+      /** Store revision of the snapshot the diff was generated from. */
+      baseRev: number | null;
       canUndo: boolean;
       canRedo: boolean;
     }

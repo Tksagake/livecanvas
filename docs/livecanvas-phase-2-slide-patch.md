@@ -12,8 +12,10 @@ in the development server.
 - `SlideDocument` is a versioned component tree with applied patch IDs.
 - `SlidePatch` supports `add`, `update`, `remove`, and `reorder` operations.
 - Patches are atomic, complete-only, version checked, and idempotent by
-  `patchId`. Incomplete patches are rejected; a later complete patch with the
-  same ID can be submitted after the output is finished.
+  `patchId`. Replayed IDs require an identical fingerprint; changed payloads are
+  rejected. Incomplete patches are rejected; a later complete patch with the
+  same ID can be submitted after the output is finished. Agent ingress always
+  normalizes the actor to `ai`, so model output cannot claim presenter ownership.
 - AI actors can modify AI-owned subtrees. Presenter actors can modify the
   tree, while ownership checks prevent accidental cross-owner structural
   edits.
@@ -60,8 +62,9 @@ The existing dedicated WebSocket at `/__live/ws` also accepts:
 Responses are `slide.snapshot`, `slide.updated`, or `slide.error`. Document
 changes are broadcast as `slide.event` with `open-slide:live-slide` data. The
 payload includes both a full render and a render diff so clients can apply an
-incremental update when their document version matches `baseVersion`, or fall
-back to the full snapshot after a gap.
+incremental update only when both the store `baseRev` and document `baseVersion`
+match the current snapshot; otherwise they fall back to the full render after a
+gap or undo/redo branch change.
 
 ## Agent bridge and browser integration
 

@@ -114,7 +114,7 @@ describe('createAgentRunner', () => {
       protocolVersion: 1 as const,
       patchId: 'patch-1',
       baseVersion: 0,
-      actor: 'ai' as const,
+      actor: 'presenter' as const,
       complete: true,
       operations: [
         {
@@ -143,7 +143,7 @@ describe('createAgentRunner', () => {
       type: 'slide-patch',
       sessionId: session.id,
       slideId: 'deck',
-      patch,
+      patch: { ...patch, actor: 'ai' },
     }));
     expect(events).toContainEqual(expect.objectContaining({
       type: 'slide-patch-error',

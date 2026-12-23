@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LiveSlideDocumentSnapshot } from '../../../live/types';
-import { applyRenderDiff } from '../../../slide-patch/index';
 import type { SlidePatch } from '../../../slide-patch/types';
+import { applySlideDocumentChange, shouldApplySlideSnapshot } from './slide-document-state';
 import {
   applySlideDocumentPatch,
   loadSlideDocument,
@@ -21,9 +21,14 @@ export function useSlideDocument(slideId: string | null) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const sequence = useRef(0);
+  const selectedSlide = useRef(slideId);
+  selectedSlide.current = slideId;
 
   const applySnapshot = useCallback((next: LiveSlideDocumentSnapshot) => {
-    setSnapshot((current) => (!current || next.rev >= current.rev ? next : current));
+    if (selectedSlide.current !== next.slideId) return;
+    setSnapshot((current) =>
+      shouldApplySlideSnapshot(selectedSlide.current, current, next) ? next : current,
+    );
   }, []);
 
   const load = useCallback(async (): Promise<LiveSlideDocumentSnapshot | null> => {
@@ -33,16 +38,18 @@ export function useSlideDocument(slideId: string | null) {
       return null;
     }
     const currentSequence = ++sequence.current;
+    const isCurrent = () =>
+      sequence.current === currentSequence && selectedSlide.current === slideId;
     setLoading(true);
     try {
       const next = await loadSlideDocument(slideId);
-      if (next && sequence.current === currentSequence) applySnapshot(next);
+      if (next && isCurrent()) applySnapshot(next);
       return next;
     } catch (cause) {
-      if (sequence.current === currentSequence) setError(errorMessage(cause));
+      if (isCurrent()) setError(errorMessage(cause));
       return null;
     } finally {
-      if (sequence.current === currentSequence) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [slideId, applySnapshot]);
 
@@ -66,28 +73,13 @@ export function useSlideDocument(slideId: string | null) {
         return;
       }
       if (event.type === 'document-removed') {
-        setSnapshot((current) => (current?.slideId === slideId ? null : current));
+        setSnapshot((current) => {
+          if (current && event.rev !== undefined && event.rev <= current.rev) return current;
+          return current?.slideId === slideId ? null : current;
+        });
         return;
       }
-      setSnapshot((current) => {
-        if (current && event.rev !== undefined && event.rev <= current.rev) return current;
-        let render = event.render;
-        if (current && current.document.version === event.baseVersion) {
-          try {
-            render = applyRenderDiff(current.render, event.diff);
-          } catch {
-            // A full snapshot is authoritative if a diff cannot be applied.
-          }
-        }
-        return {
-          slideId: event.slideId,
-          document: event.document,
-          render,
-          canUndo: event.canUndo,
-          canRedo: event.canRedo,
-          rev: event.rev ?? current?.rev ?? 0,
-        };
-      });
+      setSnapshot((current) => applySlideDocumentChange(current, event));
       setError(null);
     });
     void load();
@@ -100,13 +92,19 @@ export function useSlideDocument(slideId: string | null) {
   const applyPatch = useCallback(
     async (patch: SlidePatch): Promise<LiveSlideDocumentSnapshot> => {
       if (!slideId) throw new Error('missing slide id');
+      const requestSequence = ++sequence.current;
+      const isCurrent = () =>
+        sequence.current === requestSequence && selectedSlide.current === slideId;
+      setLoading(false);
       try {
         const next = await applySlideDocumentPatch(slideId, patch);
-        applySnapshot(next);
-        setError(null);
+        if (isCurrent()) {
+          applySnapshot(next);
+          setError(null);
+        }
         return next;
       } catch (cause) {
-        setError(errorMessage(cause));
+        if (isCurrent()) setError(errorMessage(cause));
         throw cause;
       }
     },
@@ -115,26 +113,38 @@ export function useSlideDocument(slideId: string | null) {
 
   const undo = useCallback(async (): Promise<LiveSlideDocumentSnapshot> => {
     if (!slideId) throw new Error('missing slide id');
+    const requestSequence = ++sequence.current;
+    const isCurrent = () =>
+      sequence.current === requestSequence && selectedSlide.current === slideId;
+    setLoading(false);
     try {
       const next = await undoSlideDocument(slideId);
-      applySnapshot(next);
-      setError(null);
+      if (isCurrent()) {
+        applySnapshot(next);
+        setError(null);
+      }
       return next;
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (isCurrent()) setError(errorMessage(cause));
       throw cause;
     }
   }, [slideId, applySnapshot]);
 
   const redo = useCallback(async (): Promise<LiveSlideDocumentSnapshot> => {
     if (!slideId) throw new Error('missing slide id');
+    const requestSequence = ++sequence.current;
+    const isCurrent = () =>
+      sequence.current === requestSequence && selectedSlide.current === slideId;
+    setLoading(false);
     try {
       const next = await redoSlideDocument(slideId);
-      applySnapshot(next);
-      setError(null);
+      if (isCurrent()) {
+        applySnapshot(next);
+        setError(null);
+      }
       return next;
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (isCurrent()) setError(errorMessage(cause));
       throw cause;
     }
   }, [slideId, applySnapshot]);

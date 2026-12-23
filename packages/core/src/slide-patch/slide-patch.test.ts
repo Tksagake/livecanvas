@@ -159,6 +159,11 @@ describe('SlidePatch protocol', () => {
       children: null,
     } as unknown as SlideComponent;
     expect(() => createSlideDocument('deck', malformed)).toThrow('invalid children');
+    expect(() =>
+      createSlideDocument('deck', group('root', 'presenter', [
+        { ...text('not-a-group'), children: [text('child')] },
+      ])),
+    ).toThrow('not a group');
   });
 
   it('handles version conflicts, duplicate patches, and incomplete output', () => {
@@ -287,6 +292,61 @@ describe('SlideHistory', () => {
     expect(history.canRedo()).toBe(false);
     expect(history.commit(first)).toMatchObject({ ok: true, duplicate: true });
     expect(history.document.version).toBe(2);
+  });
+
+  it('validates replayed patches and rejects changed payloads with the same id', () => {
+    const history = new SlideHistory(makeDocument());
+    const first = makePatch(history.document, [
+      { id: id('op'), kind: 'add', component: text('ai-note', 'ai') },
+    ]);
+    expect(history.commit(first).ok).toBe(true);
+
+    expect(history.commit({ ...first, complete: false })).toMatchObject({
+      ok: false,
+      error: { code: 'incomplete_patch' },
+    });
+    const changed = makePatch(
+      history.document,
+      [{ id: id('op'), kind: 'add', component: text('different', 'ai') }],
+      { patchId: first.patchId },
+    );
+    expect(history.commit(changed)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_patch' },
+    });
+
+    const malformed = applySlidePatch(history.document, {
+      ...first,
+      operations: [null],
+    } as unknown as SlidePatch);
+    expect(malformed).toMatchObject({ ok: false, error: { code: 'invalid_operation' } });
+  });
+
+  it('does not trust an unverifiable legacy duplicate without a fingerprint', () => {
+    const history = new SlideHistory(makeDocument());
+    const patch = makePatch(history.document, [
+      { id: id('op'), kind: 'add', component: text('ai-note', 'ai') },
+    ]);
+    expect(history.commit(patch).ok).toBe(true);
+    const { patchFingerprints: _fingerprints, ...legacySnapshot } = history.snapshot();
+    const legacy = SlideHistory.fromSnapshot(legacySnapshot);
+
+    expect(legacy.commit(patch)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_patch' },
+    });
+  });
+
+  it('allows a corrected patch after an incomplete attempt with the same id', () => {
+    const history = new SlideHistory(makeDocument());
+    const patch = makePatch(history.document, [
+      { id: id('op'), kind: 'add', component: text('ai-note', 'ai') },
+    ]);
+    expect(history.commit({ ...patch, complete: false })).toMatchObject({
+      ok: false,
+      error: { code: 'incomplete_patch' },
+    });
+    expect(history.commit(patch).ok).toBe(true);
   });
 
   it('does not commit incomplete patches to history', () => {

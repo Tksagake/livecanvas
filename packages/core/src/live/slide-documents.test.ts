@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SLIDE_PATCH_PROTOCOL_VERSION, type SlidePatch } from '../slide-patch/index.ts';
 import { createSlideDocumentStore } from './slide-documents.ts';
+import type { LiveSlideDocumentEvent } from './types.ts';
 
 const directories: string[] = [];
 
@@ -62,8 +63,42 @@ describe('slide document store', () => {
     const restored = createSlideDocumentStore({ file });
     expect(restored.get('deck')?.document.version).toBe(1);
     expect(restored.get('deck')?.canUndo).toBe(true);
+    const changed = patch(0);
+    const operation = changed.operations[0];
+    if (operation.kind === 'add') operation.component.props.text = 'Changed after restart';
+    expect(restored.apply('deck', changed)).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_patch' },
+    });
     expect(restored.redo('deck')).toBeNull();
     await restored.close();
+  });
+
+  it('emits the base revision with each document change', async () => {
+    const store = createSlideDocumentStore({ file: null });
+    const events: Array<LiveSlideDocumentEvent & { rev: number }> = [];
+    store.subscribe((event) => events.push(event));
+
+    store.ensure('deck');
+    expect(store.apply('deck', patch(0)).ok).toBe(true);
+
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({ type: 'document', baseRev: null, rev: 1 });
+    expect(events[1]).toMatchObject({ type: 'document', baseRev: 1, rev: 2 });
+    await store.close();
+  });
+
+  it('does not create a document when the first patch is invalid', async () => {
+    const dir = await directory();
+    const store = createSlideDocumentStore({ file: path.join(dir, 'documents.json') });
+    const invalid = {
+      ...patch(0),
+      operations: [null],
+    } as unknown as SlidePatch;
+
+    expect(store.apply('deck', invalid)).toMatchObject({ ok: false });
+    expect(store.get('deck')).toBeNull();
+    await store.close();
   });
 
   it('rejects malformed persisted data without replacing the original file', async () => {

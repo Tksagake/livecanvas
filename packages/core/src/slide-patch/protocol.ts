@@ -9,6 +9,7 @@ import {
   type SlideDocument,
   type SlidePatch,
   type SlidePatchErrorCode,
+  type SlidePatchFailure,
   type SlidePatchOperation,
   type SlidePatchResult,
 } from './types.ts';
@@ -16,7 +17,7 @@ import {
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const MAX_JSON_DEPTH = 12;
 
-type Failure = Extract<SlidePatchResult, { ok: false }>;
+type Failure = SlidePatchFailure;
 type LocatedComponent = { node: SlideComponent; parent: SlideComponent | null };
 
 function fail(code: SlidePatchErrorCode, message: string): Failure {
@@ -135,6 +136,9 @@ function validateComponent(
   }
   if (children !== undefined && !Array.isArray(children))
     return `component ${id} has invalid children`;
+  if (kind !== 'group' && Array.isArray(children) && children.length > 0) {
+    return `component ${id} has children but is not a group`;
+  }
   if (ancestors.has(value)) return `component ${id} contains a cycle`;
   ids.add(id);
   ancestors.add(value);
@@ -281,6 +285,49 @@ function validateOperationShape(value: unknown): string | null {
   return 'operation has an unknown kind';
 }
 
+export function validateSlidePatch(value: unknown): Failure | null {
+  const patchError = validatePatchShape(value);
+  if (patchError) return fail('invalid_patch', patchError);
+  const patch = value as SlidePatch;
+  if (!patch.complete) return fail('incomplete_patch', 'incomplete patches are not committed');
+  const operationIds = new Set<string>();
+  for (const operation of patch.operations) {
+    const shapeError = validateOperationShape(operation);
+    if (shapeError) return fail('invalid_operation', shapeError);
+    if (operationIds.has(operation.id)) {
+      return fail('invalid_operation', `duplicate operation id: ${operation.id}`);
+    }
+    operationIds.add(operation.id);
+    if (operation.kind === 'add') {
+      const componentError = validateComponent(operation.component);
+      if (componentError) return fail('invalid_operation', componentError);
+    }
+  }
+  return null;
+}
+
+export function normalizeAgentSlidePatch(patch: SlidePatch): SlidePatch {
+  return { ...patch, actor: 'ai' };
+}
+
+export function slidePatchFingerprint(patch: SlidePatch): string {
+  const normalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(normalize);
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      return Object.fromEntries(
+        Object.keys(record)
+          .sort()
+          .map((key) => [key, normalize(record[key])]),
+      );
+    }
+    return value;
+  };
+  const serialized = JSON.stringify(normalize(patch));
+  if (serialized === undefined) throw new Error('patch could not be fingerprinted');
+  return serialized;
+}
+
 function applyOperation(
   document: SlideDocument,
   operation: SlidePatchOperation,
@@ -373,9 +420,8 @@ export function createSlideDocument(slideId: string, root?: SlideComponent): Sli
 export function applySlidePatch(document: SlideDocument, patch: SlidePatch): SlidePatchResult {
   const documentError = validateDocument(document);
   if (documentError) return fail('invalid_tree', documentError);
-  const patchError = validatePatchShape(patch);
-  if (patchError) return fail('invalid_patch', patchError);
-  if (!patch.complete) return fail('incomplete_patch', 'incomplete patches are not committed');
+  const patchError = validateSlidePatch(patch);
+  if (patchError) return patchError;
   if (document.appliedPatchIds.includes(patch.patchId))
     return { ok: true, document, duplicate: true };
   if (patch.baseVersion !== document.version) {
